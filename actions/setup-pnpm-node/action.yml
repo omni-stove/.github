@@ -15,8 +15,15 @@ inputs:
 runs:
   using: composite
   steps:
+    - name: Resolve pnpm version
+      id: pnpm
+      shell: bash
+      run: bash "${{ github.action_path }}/pnpm-version.sh"
+
     - name: Setup pnpm
       uses: pnpm/action-setup@v4
+      with:
+        version: ${{ steps.pnpm.outputs.version }}
 
     - name: Setup Node.js
       uses: actions/setup-node@v6
