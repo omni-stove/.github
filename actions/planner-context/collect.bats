@@ -102,6 +102,7 @@ out() {
   [ "$(out truncated)" = '[]' ]
   out prompt | grep -qF '.planner/references/index.md'
   [ "$(out schema | jq -r .title)" = PlannerResult ]
+  [ "$(out schema | jq -c '[has("$schema"), has("$id")]')" = '[false,false]' ]
   ! grep -qF 'planner/references' "$CALLS"
 }
 

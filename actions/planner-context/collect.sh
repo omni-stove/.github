@@ -151,4 +151,6 @@ output skip false
 output dir "$dir"
 output truncated "$truncated"
 output prompt "$(cat "$SELF_DIR/prompts/plan.md")"
-output schema "$(jq -c . "$SELF_DIR/../../schemas/planner-result.schema.json")"
+# Claude Code の --json-schema は draft-07 の検証器で、2020-12 の "$schema" を解決できずに起動を止めるため、
+# "$schema" と "$id" を外して渡す。本文のキーワードは draft-07 でも同じ意味になる。
+output schema "$(jq -c 'del(."$schema", ."$id")' "$SELF_DIR/../../schemas/planner-result.schema.json")"
