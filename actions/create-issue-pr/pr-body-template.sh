@@ -3,34 +3,14 @@
 # gh pr create --body は Web UI と違い PULL_REQUEST_TEMPLATE.md を通らないため、sh 経由で PR を
 # 作る経路はここで骨格・順序・見出しを固定する。節の中身は呼び出し側 (エージェント) が決める。
 #
-# 引数: $1 = 目的, $2 = 実装方針, $3 = 確認方法, $4 = 見て欲しいポイント (任意)
-# Closes #<issue> の行は「目的」($1) に含めて渡す。空の節は既定文言で埋める。
+# 入力 (stdin): Issue Worker の構造化出力と同じ形の JSON。.purpose / .approach / .verification /
+#   .review_points を使い、ほかのキーは無視する。Closes #<issue> の行は .purpose に含めて渡す。
+# 目的以外の空の節は見出しごと出さない。
 set -euo pipefail
 
-if [[ $# -lt 3 || $# -gt 4 ]]; then
-  echo "usage: pr-body-template.sh <purpose> <approach> <verification> [review_points]" >&2
-  exit 2
-fi
-
-purpose="$1"
-approach="$2"
-verification="$3"
-review_points="${4:-}"
-
-cat <<MARKDOWN
-## 目的
-
-${purpose:-(記載なし)}
-
-## 実装方針
-
-${approach:-(記載なし)}
-
-## 確認方法
-
-${verification:-(記載なし)}
-
-## 見て欲しいポイント
-
-${review_points:-特になし}
-MARKDOWN
+jq -r '
+  [ "## 目的\n\n" + (if (.purpose // "") == "" then "(記載なし)" else .purpose end),
+    ( ["実装方針", .approach], ["確認方法", .verification], ["見て欲しいポイント", .review_points]
+      | select((.[1] // "") != "")
+      | "## \(.[0])\n\n\(.[1])" )
+  ] | join("\n\n")'
