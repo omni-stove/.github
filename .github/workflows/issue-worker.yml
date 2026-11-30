@@ -119,7 +119,6 @@ jobs:
       draft: ${{ steps.resolve.outputs.draft }}
       pr-labels: ${{ steps.resolve.outputs.pr-labels }}
       scope-label: ${{ steps.resolve.outputs.scope-label }}
-      task: ${{ steps.resolve.outputs.task }}
       number: ${{ inputs.issue-number || github.event.issue.number }}
     steps:
       - uses: omni-stove/.github/actions/resolve-issue@main
@@ -194,6 +193,32 @@ jobs:
           draft: ${{ needs.resolve.outputs.draft }}
           github-token: ${{ steps.app.outputs.token || github.token }}
 
+      # タスク文を Resolve の job output で渡さないのは、runner が secret の値 (複数行の secret は各行) を含む
+      # job output を警告だけ出して空にし、Issue 本文がたまたまそれを含むとエージェントが依頼の無いまま起動するため。
+      # step output にはその検査が無い。
+      - name: Resolve task
+        id: task
+        if: steps.adopt.outputs.pr-url == ''
+        uses: omni-stove/.github/actions/resolve-issue@main
+        with:
+          issue-number: ${{ needs.resolve.outputs.number }}
+          label: ${{ inputs.label || github.event.label.name }}
+          scope-label-prefix: ${{ inputs.scope-label-prefix }}
+          scope-dir: ${{ inputs.scope-dir }}
+          allowed-users: ${{ inputs.allowed-users }}
+
+      - name: Check task
+        id: check-task
+        if: steps.adopt.outputs.pr-url == ''
+        env:
+          TASK: ${{ steps.task.outputs.task }}
+          REASON: ${{ steps.task.outputs.skip-reason }}
+        run: |
+          if [ -z "$TASK" ]; then
+            echo "::error::the task for the agent is empty${REASON:+ ($REASON)}; not starting the agent"
+            exit 1
+          fi
+
       # commit / push / PR 作成は後段の step が握るので、エージェントには編集だけさせる。
       # 構造化出力は PR の文面になる。
       - name: Run agent
@@ -223,7 +248,7 @@ jobs:
           system-prompt: ${{ inputs.system-prompt }}
           json-schema: '{"type":"object","description":"常体（だ・である）で、コードや差分を読めば分かることは書かず、節をまたいで重複させない。テスト・型チェック・lint・生成物の作り直しは CI が受け持つので、実行したかや通るかには触れない。この環境でできないこと（テストやアプリの実行、パッケージの公開状況の確認、deploy など）をしていないとも書かない。","required":["message","title","purpose","approach","verification","review_points","unimplemented"],"additionalProperties":false,"properties":{"message":{"type":"string","description":"コードを変更しなかった理由。変更したなら空文字。"},"title":{"type":"string","description":"変更内容を「〜する」で終える形で書く。`fix(...)`・`[App]` などの接頭辞は付けない。"},"purpose":{"type":"string","description":"何を・なぜ変えるかを1〜2文で書く。変更の中身は列挙しない。Closes 行は書かない。"},"approach":{"type":"string","description":"採らなかった案とその理由、または実装を縛っている制約だけを箇条書きで書く。採った実装の説明、倣った既存のやり方、コードのコメントや JSDoc に書くべき挙動は書かない。無ければ空文字。"},"verification":{"type":"string","description":"ローカルか検証環境で、この変更で何ができるようになったかを確かめる手順を箇条書きで書く。テスト・型チェック・lint・生成物の差分の確認は書かない。確かめられる変化が無ければ空文字。"},"review_points":{"type":"string","description":"レビュアーが判断しなければならない前提とリスクを箇条書きで書く。unimplemented に書くものは除く。無ければ空文字。"},"unimplemented":{"type":"string","description":"Issue が明示した要求のうち実装しなかったものを、なぜできなかったかと合わせて箇条書きで書く。後続 Issue の本文になる。生成物の作り直し・手での確認・Issue が範囲外とした他モジュールへの接続は含めない。すべて実装したなら空文字。"}}}'
           prompt: |
-            ${{ needs.resolve.outputs.task }}
+            ${{ steps.task.outputs.task }}
 
             ${{ inputs.instructions }}
 
@@ -232,7 +257,7 @@ jobs:
       # エージェントが落ちても、残った編集を draft PR にするか Issue に失敗を書くため、!cancelled() で走らせる。
       - name: Create PR
         id: pr
-        if: ${{ !cancelled() && steps.start.outcome == 'success' && steps.adopt.outcome == 'success' && steps.adopt.outputs.pr-url == '' }}
+        if: ${{ !cancelled() && steps.start.outcome == 'success' && steps.adopt.outcome == 'success' && steps.adopt.outputs.pr-url == '' && steps.check-task.outcome == 'success' }}
         uses: omni-stove/.github/actions/create-issue-pr@main
         with:
           structured: ${{ steps.agent.outputs.structured-output }}
