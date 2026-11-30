@@ -43,7 +43,7 @@ on:
       allowed-tools:
         description: エージェントに許可するツール (Claude 形式、カンマ区切り)
         type: string
-        default: "Read,Edit,Write,NotebookEdit,Glob,Grep,Bash(git:*),Bash(gh:*),Bash(ls:*),Bash(cat:*),Bash(find:*),Bash(rg:*),Bash(mkdir:*),Bash(mv:*),Bash(cp:*),Bash(rm:*)"
+        default: "Read,Edit,Write,NotebookEdit,Glob,Grep,Bash(git:*),Bash(gh issue view:*),Bash(gh issue list:*),Bash(gh pr view:*),Bash(gh pr list:*),Bash(gh pr diff:*),Bash(gh search:*),Bash(ls:*),Bash(cat:*),Bash(find:*),Bash(rg:*),Bash(mkdir:*),Bash(mv:*),Bash(cp:*),Bash(rm:*)"
       allowed-bots:
         description: bot が付けたラベルでも起動する bot 名 (カンマ区切り)。公開リポジトリでは bot 名を列挙するか "" にする
         type: string
