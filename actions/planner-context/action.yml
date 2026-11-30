@@ -1,0 +1,64 @@
+name: Planner Context
+description: |
+  planner の入力 (Issue の本文とコメント、前回の結果、open な Issue、agent の API から取った判断材料の原文) を
+  checkout の中のコミットしない .planner/ に置き、エージェントに渡すプロンプトと出力の JSON Schema を返す。
+  ロジックとテストは collect.sh / collect.bats を参照。
+
+  agent の API の token は with ではなく env AGENT_API_TOKEN で受ける (composite action は secrets を直接参照できないため)。
+
+inputs:
+  issue-number:
+    description: planning ラベルが付いた Issue の番号
+    required: true
+  sender:
+    description: ラベルを付けた login
+    required: false
+    default: ""
+  allowed-users:
+    description: 起動を許す login (カンマ区切り)。空なら書き込み権限のある誰でも
+    required: false
+    default: ""
+  agent-api-url:
+    description: agent の API のベース URL。空なら判断材料を取りに行かない
+    required: false
+    default: ""
+  max-reference-bytes:
+    description: 判断材料の合計の上限 (バイト)。超えた分は text なら切り詰め、それ以外は渡さない
+    required: false
+    default: "600000"
+  github-token:
+    description: Issue を読むトークン
+    required: true
+
+outputs:
+  skip:
+    description: allowed-users に無い人がラベルを付けたら 'true'
+    value: ${{ steps.collect.outputs.skip }}
+  dir:
+    description: 入力を置いたディレクトリ
+    value: ${{ steps.collect.outputs.dir }}
+  prompt:
+    description: エージェントへの指示
+    value: ${{ steps.collect.outputs.prompt }}
+  schema:
+    description: 出力の JSON Schema (schemas/planner-result.schema.json)
+    value: ${{ steps.collect.outputs.schema }}
+  truncated:
+    description: 上限に収まらなかった判断材料 (JSON 配列)
+    value: ${{ steps.collect.outputs.truncated }}
+
+runs:
+  using: composite
+  steps:
+    - name: Collect planner inputs
+      id: collect
+      shell: bash
+      env:
+        ISSUE_NUMBER: ${{ inputs.issue-number }}
+        SENDER: ${{ inputs.sender }}
+        ALLOWED_USERS: ${{ inputs.allowed-users }}
+        AGENT_API_URL: ${{ inputs.agent-api-url }}
+        MAX_REFERENCE_BYTES: ${{ inputs.max-reference-bytes }}
+        GH_TOKEN: ${{ inputs.github-token }}
+        GH_REPO: ${{ github.repository }}
+      run: bash "$GITHUB_ACTION_PATH/collect.sh"

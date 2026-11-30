@@ -1,0 +1,57 @@
+name: Planner Report
+description: |
+  planner の結果を検証し、未決の点が無ければ agent App のトークンで起票し、Issue にコメントし、webhook-url があれば agent の webhook に
+  schemas/planner-webhook.schema.json の形で POST する。エージェントが失敗しても status: failed で返す。
+  ロジックとテストは report.sh / report.bats を参照。
+
+  署名の鍵は with ではなく env AGENT_WEBHOOK_SECRET で受ける (composite action は secrets を直接参照できないため)。
+
+inputs:
+  issue-number:
+    description: planning ラベルが付いた Issue の番号
+    required: true
+  agent-outcome:
+    description: エージェントの step の outcome
+    required: true
+  structured:
+    description: エージェントの構造化出力
+    required: false
+    default: ""
+  truncated:
+    description: 上限に収まらなかった判断材料 (JSON 配列。actions/planner-context の出力)
+    required: false
+    default: "[]"
+  webhook-url:
+    description: agent の webhook。空なら POST しない
+    required: false
+    default: ""
+  github-token:
+    description: Issue にコメントするトークン。次の planner は、このトークンで書いた結果コメントだけを前回の結果として読む (github.token を渡す)
+    required: true
+  file-github-token:
+    description: 起票に使う agent App のトークン。空なら起票しない (github.token で付けたラベルでは Issue Worker が起動しないため)
+    required: false
+    default: ""
+  trigger-label:
+    description: 起票したら親 Issue から外す起動ラベル
+    required: false
+    default: "planning"
+
+runs:
+  using: composite
+  steps:
+    - name: Report planner result
+      shell: bash
+      env:
+        ISSUE_NUMBER: ${{ inputs.issue-number }}
+        AGENT_OUTCOME: ${{ inputs.agent-outcome }}
+        STRUCTURED: ${{ inputs.structured }}
+        TRUNCATED: ${{ inputs.truncated }}
+        WEBHOOK_URL: ${{ inputs.webhook-url }}
+        FILE_GH_TOKEN: ${{ inputs.file-github-token }}
+        TRIGGER_LABEL: ${{ inputs.trigger-label }}
+        RUN_ID: ${{ github.run_id }}
+        RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        GH_TOKEN: ${{ inputs.github-token }}
+        GH_REPO: ${{ github.repository }}
+      run: bash "$GITHUB_ACTION_PATH/report.sh"

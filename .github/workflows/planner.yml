@@ -1,0 +1,211 @@
+name: Planner
+
+# Issue に planning ラベルが付いたら、コーディングエージェントがコードと判断材料を読んで依頼を Issue Worker 向けの
+# Issue に分割する計画を立て、結果を Issue へのコメントと agent の webhook に返す reusable workflow。
+# 未決の点が無ければ、同じ run で LLM を通さずに起票する (actions/planner-report/file.sh)。未決の点があれば起票しない。
+# 計画の形は schemas/planner-result.schema.json、webhook の本文は schemas/planner-webhook.schema.json、
+# agent の API が返す判断材料の一覧は schemas/planner-references.schema.json。
+#
+#   on:
+#     issues:
+#       types: [labeled]
+#   jobs:
+#     plan:
+#       uses: omni-stove/.github/.github/workflows/planner.yml@main
+#       permissions:
+#         contents: read
+#         issues: write
+#       with:
+#         agent-api-url: https://agent.example.com/api   # 任意
+#         webhook-url: https://agent.example.com/webhooks/planner   # 任意
+#       secrets: inherit
+#
+# 回答を反映して計画し直すときは、回答を Issue にコメントしてから planning ラベルを付け直す。
+# 前回の結果コメントの JSON が前回の調査として渡る。起票したら planning ラベルを外す。
+#
+# 起票は agent App のトークンで行う。github.token で付けたラベルでは Issue Worker が起動しないため。
+# AGENT_GH_APP_ID / AGENT_GH_APP_PRIVATE_KEY が無ければ起票しない。
+#
+# エージェントには Read / Glob / Grep だけを渡す。claude-code-action は渡した GitHub トークンを Claude のプロセスの
+# GH_TOKEN / GITHUB_TOKEN に入れ、Bash があれば gh auth token や /proc/self/environ で読めるため。
+# agent の API の token と webhook の鍵は入力を集める step と結果を返す step だけに渡し、エージェントの job の
+# GitHub トークンは読み取りだけにする (コメントと起票は別の job が書く)。
+
+on:
+  workflow_call:
+    inputs:
+      issue-number:
+        description: 対象 Issue 番号 (空なら github.event.issue.number)
+        type: string
+        default: ""
+      label:
+        description: 今回付いたラベル名 (空なら github.event.label.name)
+        type: string
+        default: ""
+      trigger-label:
+        description: planner を起動するラベル
+        type: string
+        default: "planning"
+      agent-api-url:
+        description: 判断材料の原文を取る agent の API のベース URL。空なら Issue だけを読む
+        type: string
+        default: ""
+      webhook-url:
+        description: 結果を POST する agent の webhook。空なら Issue へのコメントだけ
+        type: string
+        default: ""
+      max-reference-bytes:
+        description: 判断材料の合計の上限 (バイト)
+        type: string
+        default: "600000"
+      provider:
+        description: 実行する provider (claude | codex)
+        type: string
+        default: "claude"
+      tier:
+        description: モデルの tier (max | high | medium | low)
+        type: string
+        default: "high"
+      model:
+        description: モデルを直接指定する (空なら tier から解決する)
+        type: string
+        default: ""
+      effort:
+        description: 推論 effort (low | medium | high | xhigh | max)。空なら provider の既定値
+        type: string
+        default: ""
+      allowed-bots:
+        description: bot が付けたラベルでも起動する bot 名 (カンマ区切り)。agent はラベルを App で付けるので、その bot を含める
+        type: string
+        default: "*"
+      allowed-users:
+        description: ラベルを付けたときに起動するユーザーの login (カンマ区切り)。空なら書き込み権限のある誰でも
+        type: string
+        default: ""
+      instructions:
+        description: 計画の指示に追記する文 (リポジトリ固有の規約や注意点)
+        type: string
+        default: ""
+      timeout-minutes:
+        description: エージェントを含むジョブのタイムアウト (分)
+        type: number
+        default: 45
+    secrets:
+      CLAUDE_CODE_OAUTH_TOKEN:
+        required: false
+      ANTHROPIC_API_KEY:
+        required: false
+      OPENAI_API_KEY:
+        required: false
+      AGENT_API_TOKEN:
+        required: false
+      AGENT_WEBHOOK_SECRET:
+        required: false
+      AGENT_GH_APP_ID:
+        required: false
+      AGENT_GH_APP_PRIVATE_KEY:
+        required: false
+
+jobs:
+  plan:
+    name: Plan
+    if: (inputs.label || github.event.label.name) == inputs.trigger-label
+    runs-on: ubuntu-latest
+    timeout-minutes: ${{ inputs.timeout-minutes }}
+    concurrency:
+      group: planner-${{ github.repository }}-${{ inputs.issue-number || github.event.issue.number }}
+      cancel-in-progress: true
+    permissions:
+      contents: read
+      issues: read
+    outputs:
+      skip: ${{ steps.context.outputs.skip }}
+      truncated: ${{ steps.context.outputs.truncated }}
+      outcome: ${{ steps.agent.outcome }}
+      structured: ${{ steps.agent.outputs.structured-output }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Collect inputs
+        id: context
+        uses: omni-stove/.github/actions/planner-context@main
+        env:
+          AGENT_API_TOKEN: ${{ secrets.AGENT_API_TOKEN }}
+        with:
+          issue-number: ${{ inputs.issue-number || github.event.issue.number }}
+          sender: ${{ github.event.sender.login }}
+          allowed-users: ${{ inputs.allowed-users }}
+          agent-api-url: ${{ inputs.agent-api-url }}
+          max-reference-bytes: ${{ inputs.max-reference-bytes }}
+          github-token: ${{ github.token }}
+
+      # 失敗しても結果を返す job が status: failed を送れるよう、ここでは止めない。
+      - name: Run planner
+        id: agent
+        if: steps.context.outputs.skip == 'false'
+        continue-on-error: true
+        uses: omni-stove/.github/actions/agent-run@main
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+        with:
+          github-token: ${{ github.token }}
+          provider: ${{ inputs.provider }}
+          tier: ${{ inputs.tier }}
+          model: ${{ inputs.model }}
+          effort: ${{ inputs.effort }}
+          allowed-bots: ${{ inputs.allowed-bots }}
+          allowed-tools: "Read,Glob,Grep"
+          disallowed-tools: "Bash,Edit,Write,NotebookEdit,WebFetch,WebSearch,Task,Agent,TodoWrite,Skill"
+          permission-profile: read-only
+          settings: |
+            {
+              "permissions": {
+                "deny": ["Read(//proc/**)", "Read(//sys/**)", "Read(//dev/**)", "Read(//home/**)", "Read(//root/**)", "Read(//tmp/**)", "Read(//etc/**)"]
+              }
+            }
+          system-prompt: "Always output in Japanese."
+          json-schema: ${{ steps.context.outputs.schema }}
+          # 判断材料を読む指示を先頭に置いた固定の文にする。計画し直すたびに同じ前置きと同じ順の資料の読み込みから
+          # 始まるので、資料の分はプロンプトキャッシュに乗る。
+          prompt: |
+            ${{ steps.context.outputs.prompt }}
+
+            ${{ inputs.instructions }}
+
+  report:
+    name: Report
+    needs: plan
+    if: ${{ !cancelled() && needs.plan.result != 'skipped' && needs.plan.outputs.skip != 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      issues: write
+    env:
+      # secrets は if で参照できないため env に落としてから step の if で見る。
+      HAS_AGENT_APP: ${{ secrets.AGENT_GH_APP_ID != '' && secrets.AGENT_GH_APP_PRIVATE_KEY != '' }}
+    steps:
+      - name: Generate agent App token
+        id: app
+        if: env.HAS_AGENT_APP == 'true'
+        uses: omni-stove/.github/actions/github-app-token@main
+        with:
+          app-id: ${{ secrets.AGENT_GH_APP_ID }}
+          private-key: ${{ secrets.AGENT_GH_APP_PRIVATE_KEY }}
+
+      - uses: omni-stove/.github/actions/planner-report@main
+        env:
+          AGENT_WEBHOOK_SECRET: ${{ secrets.AGENT_WEBHOOK_SECRET }}
+        with:
+          issue-number: ${{ inputs.issue-number || github.event.issue.number }}
+          agent-outcome: ${{ needs.plan.outputs.outcome || 'failure' }}
+          structured: ${{ needs.plan.outputs.structured }}
+          truncated: ${{ needs.plan.outputs.truncated || '[]' }}
+          webhook-url: ${{ inputs.webhook-url }}
+          github-token: ${{ github.token }}
+          file-github-token: ${{ steps.app.outputs.token }}
+          trigger-label: ${{ inputs.trigger-label }}
