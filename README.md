@@ -95,8 +95,10 @@ Organization の Settings → Secrets and variables → Actions → New organiza
 | `CLAUDE_CODE_OAUTH_TOKEN` または `ANTHROPIC_API_KEY` | `ci.yml` (`run-review`) / `ci-gate.yml` (`run-fix`) / `issue-worker.yml` / `agent-run.yml` の provider `claude` | Claude Code の認証。両方あれば `ANTHROPIC_API_KEY` を使う |
 | `OPENAI_API_KEY` | 同上の provider `codex` | Codex の認証 |
 | `REVIEWER_GH_APP_ID` / `REVIEWER_GH_APP_PRIVATE_KEY` | `ci.yml` / `ci-gate.yml` / `hotfix-revert-approve.yml` | reviewer App の App ID / PEM。無ければ `github.token` で投稿する |
-| `AGENT_GH_APP_ID` / `AGENT_GH_APP_PRIVATE_KEY` | `issue-worker.yml` / `ci-gate.yml` (`run-fix` / `run-merge` / 作り直し) / `unblock.yml` | agent App の App ID / PEM。issue-worker は無ければ `github.token` で PR を作る。自動修正と自動マージと unblock は無ければ起動しない。作り直しは無ければ push せずに CI Gate を落とす |
+| `AGENT_GH_APP_ID` / `AGENT_GH_APP_PRIVATE_KEY` | `issue-worker.yml` / `ci-gate.yml` (`run-fix` / `run-merge` / 作り直し) / `unblock.yml` / `planner.yml` (起票) | agent App の App ID / PEM。issue-worker は無ければ `github.token` で PR を作る。自動修正と自動マージと unblock は無ければ起動しない。作り直しは無ければ push せずに CI Gate を落とす |
 | `CLOUDFLARE_API_TOKEN` | `deploy-cloudflare-worker.yml` | Cloudflare の API token |
+| `AGENT_API_TOKEN` | `planner.yml` (`agent-api-url` を渡すとき) | agent の API の Bearer token |
+| `AGENT_WEBHOOK_SECRET` | `planner.yml` (`webhook-url` を渡すとき) | webhook の本文の HMAC-SHA256 の鍵 |
 
 ### ラベルと必須チェック
 
@@ -106,6 +108,7 @@ install.sh が作る。手で作るときは次のとおり。
 | --- | --- |
 | `hotfix` / `revert` | `ci.yml` / `hotfix-revert-approve.yml` |
 | `bug` / `security` / `prototype` / `implementation` | `issue-worker.yml` |
+| `planning` | `planner.yml` |
 | `skip-autofix` / `force-autofix` | `ci-gate.yml` (`run-fix`) |
 | `skip-automerge` | `ci-gate.yml` (`run-merge`) |
 
@@ -169,6 +172,11 @@ PR 1 件だけ止めるなら `skip-automerge` を付ける (`prototype` ラベ�
 Worker のラベルの無いもの) に `bug` / `implementation` を付けて Issue Worker に着手させる。`workflow_dispatch` で
 親 Issue を指定して (空ならすべての親を) 見直せる。ラベルは agent App が付けるので、`issue-worker.yml` で
 `allowed-bots: ""` や `allowed-users` を指定しているなら agent App の bot login を足す。
+
+`planner.yml` は Issue に `planning` ラベルが付いたら依頼を Issue Worker 向けの Issue に分割する計画を立て、Issue に
+コメントする (`webhook-url` を渡せば agent にも POST する)。未決の点が無ければ agent App で起票する。install.sh はまだ呼び出し workflow とラベルを
+作らないので、呼び出し側に `planner.yml` のヘッダーコメントの workflow を書き、`gh label create planning` で作る。
+agent が型として取り込む JSON Schema は `schemas/` に置いている。
 
 ruleset / branch protection の必須チェックには `ci / CI Gate` (`ci` は呼び出し側の job 名) だけを登録する。
 Lint / Test / Review の個別ジョブは登録しない (スキップ時に pending のまま残るため)。
