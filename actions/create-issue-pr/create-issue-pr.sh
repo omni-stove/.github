@@ -4,7 +4,7 @@
 # 確定と commit / push / PR 作成という決定論手順はこのスクリプトが握る。
 #
 # PR 文面 (コミットメッセージ・title・本文の各節) はエージェントの構造化出力から取る。
-# いずれかが空なら既定文言で埋める。PR body は pr-body-template.sh で組み立てる。
+# message / title が空なら既定文言で埋める。PR body は pr-body-template.sh で組み立てる。
 # 変更が無ければ (エージェントが何も編集しなかった) PR を作らず、理由を Issue にコメントして終了コード 0。
 #
 # 入力 (環境変数):
@@ -110,7 +110,9 @@ fi
 
 issue_ref=""
 [ -z "${ISSUE:-}" ] || issue_ref="- Closes #${ISSUE}"$'\n\n'
-body="$("${SCRIPT_DIR}/pr-body-template.sh" "${issue_ref}${purpose}" "${approach}" "${verification}" "${review_points}")"
+body="$(jq -n --arg purpose "${issue_ref}${purpose}" --arg approach "${approach}" \
+  --arg verification "${verification}" --arg review_points "${review_points}" '$ARGS.named' \
+  | "${SCRIPT_DIR}/pr-body-template.sh")"
 
 extra_args=()
 for label in ${LABELS:-}; do

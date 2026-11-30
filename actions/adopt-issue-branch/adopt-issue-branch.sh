@@ -56,7 +56,7 @@ ahead="$(git rev-list --count "origin/${BASE}..origin/${BRANCH}")"
 [ "$ahead" != "0" ] || skip "no commits ahead of ${BASE}"
 
 purpose="- Closes #${ISSUE}"$'\n\n'"前の run で push されたまま PR になっていなかったブランチを、エージェントを再実行せずに PR にした。"
-body="$("${SCRIPT_DIR}/../create-issue-pr/pr-body-template.sh" "$purpose" "" "")"
+body="$(jq -n --arg purpose "$purpose" '$ARGS.named' | "${SCRIPT_DIR}/../create-issue-pr/pr-body-template.sh")"
 
 create_args=()
 [ "${DRAFT:-}" = "true" ] && create_args+=(--draft)

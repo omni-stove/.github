@@ -83,7 +83,9 @@ teardown() {
   [ "$status" -eq 0 ]
   grep -q 'create-pr b main Apply changes from issue Apply changes from issue ## 目的' "$CALLS"
   grep -q '(記載なし)' "$CALLS"
-  grep -q '特になし' "$CALLS"
+  ! grep -q '## 実装方針' "$CALLS"
+  ! grep -q '## 確認方法' "$CALLS"
+  ! grep -q '## 見て欲しいポイント' "$CALLS"
 }
 
 @test "defaults to title for message when only title is present" {
