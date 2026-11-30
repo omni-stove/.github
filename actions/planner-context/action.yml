@@ -41,7 +41,7 @@ outputs:
     description: エージェントへの指示
     value: ${{ steps.collect.outputs.prompt }}
   schema:
-    description: 出力の JSON Schema (schemas/planner-result.schema.json)
+    description: 出力の JSON Schema (schemas/planner-result.schema.json から "$schema" と "$id" を外したもの)
     value: ${{ steps.collect.outputs.schema }}
   truncated:
     description: 上限に収まらなかった判断材料 (JSON 配列)
