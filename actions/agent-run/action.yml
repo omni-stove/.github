@@ -113,6 +113,11 @@ outputs:
   execution-file:
     description: 進捗・tool call を含む実行 JSONL。機密情報を含み得るため公開 artifact 化は呼び出し側で判断する
     value: ${{ steps.collect.outputs.execution_file }}
+  usage:
+    description: >
+      トークン数・コスト (USD)・実行時間を集計した 1 行の JSON (schemas/agent-usage.schema.json)。provider 差を吸収済みで、
+      取れない項目は null。エージェントが失敗しても出す
+    value: ${{ steps.usage.outputs.usage }}
   rate-limited:
     description: Claude の失敗時に GitHub API のレート制限が枯渇していたら 'true'
     value: ${{ steps.rate-limit-wait.outputs.rate_limited }}
@@ -313,6 +318,17 @@ runs:
         EXECUTION_FILE: ${{ steps.prepare.outputs.execution_file }}
         CODEX_HOME: ${{ steps.prepare.outputs.codex_home }}
       run: bash "$GITHUB_ACTION_PATH/collect.sh"
+
+    - name: Collect usage
+      id: usage
+      if: always() && steps.prepare.outcome == 'success'
+      shell: bash
+      env:
+        PROVIDER: ${{ inputs.provider }}
+        MODEL: ${{ steps.model.outputs.model }}
+        CLAUDE_EXECUTION_FILE: ${{ steps.claude-retry.outputs.execution_file || steps.claude.outputs.execution_file }}
+        CODEX_HOME: ${{ steps.prepare.outputs.codex_home }}
+      run: bash "$GITHUB_ACTION_PATH/usage.sh"
 
     - name: Record GitHub API rate limit (after)
       if: always()

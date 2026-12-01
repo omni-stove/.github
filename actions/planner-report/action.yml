@@ -25,6 +25,14 @@ inputs:
     description: agent の webhook。空なら POST しない
     required: false
     default: ""
+  usage:
+    description: エージェントの usage (actions/agent-run の出力)。空なら null として扱う
+    required: false
+    default: ""
+  webhook-usage:
+    description: "'true' なら webhook の本文に usage を入れる"
+    required: false
+    default: "false"
   github-token:
     description: Issue にコメントするトークン。次の planner は、このトークンで書いた結果コメントだけを前回の結果として読む (github.token を渡す)
     required: true
@@ -48,6 +56,8 @@ runs:
         STRUCTURED: ${{ inputs.structured }}
         TRUNCATED: ${{ inputs.truncated }}
         WEBHOOK_URL: ${{ inputs.webhook-url }}
+        USAGE: ${{ inputs.usage }}
+        WEBHOOK_USAGE: ${{ inputs.webhook-usage }}
         FILE_GH_TOKEN: ${{ inputs.file-github-token }}
         TRIGGER_LABEL: ${{ inputs.trigger-label }}
         RUN_ID: ${{ github.run_id }}
