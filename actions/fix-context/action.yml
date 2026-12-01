@@ -1,25 +1,25 @@
 name: Fix Context
 description: |
   自動修正のエージェントに渡す入力を決定論的に集める。エージェントはここで渡したものとコードだけで直す。
-    - ループ防止: 自動修正コミットが連続して上限に達していたら skip=true
-    - CI 失敗ログ (trigger=ci のとき): 失敗ジョブのログから原因に効くブロックだけを抽出する
+    - ループ防止: 自動修正コミットが連続して上限に達していたら skip=true (trigger=request では見ない)
+    - CI 失敗ログ (trigger=ci / request で run ID があるとき): 失敗ジョブのログから原因に効くブロックだけを抽出する
     - PR の説明と会話コメント: 作者の意図と議論の結論
     - 未解決のインラインレビューコメント: [comment_id=N] 付き (fix-review-comments=false なら空)
-  直すものが何も無ければ run=false を出す。ロジックとテストは *.sh / *.bats を参照。
+  直すものが何も無ければ run=false を出す。trigger=request は依頼文が直すものなので常に run=true。ロジックとテストは *.sh / *.bats を参照。
 
 inputs:
   pr-number:
     description: PR 番号
     required: true
   trigger:
-    description: 修正のきっかけ (ci | review)
+    description: 修正のきっかけ (ci | review | request)
     required: true
   fix-review-comments:
     description: レビュー指摘も修正対象にするか
     required: false
     default: "true"
   workflow-run-id:
-    description: trigger=ci のとき、失敗ログを引く CI run の ID
+    description: trigger=ci / request のとき、失敗ログを引く CI run の ID
     required: false
     default: ""
   bot-login:
@@ -65,6 +65,7 @@ runs:
   steps:
     - name: Guard against fix loop
       id: guard
+      if: inputs.trigger != 'request'
       shell: bash
       env:
         MAX_CONSECUTIVE: ${{ inputs.max-consecutive }}
@@ -73,7 +74,7 @@ runs:
 
     - name: Fetch CI failure log
       id: ci-failure
-      if: steps.guard.outputs.skip != 'true' && inputs.trigger == 'ci' && inputs.workflow-run-id != ''
+      if: steps.guard.outputs.skip != 'true' && inputs.trigger != 'review' && inputs.workflow-run-id != ''
       shell: bash
       env:
         GH_TOKEN: ${{ inputs.actions-token }}
@@ -115,7 +116,7 @@ runs:
         HAS_CI_FAILURE_CONTEXT: ${{ steps.ci-failure.outputs.has_failure_context }}
         HAS_REVIEW_COMMENTS: ${{ steps.review-comments.outputs.has_comments }}
       run: |
-        if [ "$TRIGGER" != "review" ] && [ "$HAS_CI_FAILURE_CONTEXT" != "true" ] && [ "$HAS_REVIEW_COMMENTS" != "true" ]; then
+        if [ "$TRIGGER" = "ci" ] && [ "$HAS_CI_FAILURE_CONTEXT" != "true" ] && [ "$HAS_REVIEW_COMMENTS" != "true" ]; then
           echo "run=false" >> "$GITHUB_OUTPUT"
           echo "No actionable CI failure lines or review comments; skipping auto-fix."
         else

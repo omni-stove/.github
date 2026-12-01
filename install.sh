@@ -23,7 +23,8 @@ usage: install.sh [options]
   リポジトリのジョブと on: などの冒頭には触らない。
 
   --review             Code Review (run-review: true) を有効にする
-  --fix                lint / test の失敗とレビュー指摘の自動修正 (run-fix: true) を有効にし、skip-autofix / force-autofix ラベルを作る
+  --fix                lint / test の失敗とレビュー指摘の自動修正 (run-fix: true) を有効にし、skip-autofix / force-autofix ラベルを作る。
+                       依頼で PR を直す fix-request.yml (workflow_dispatch) も入れる
   --provider <name>    レビューの provider (claude | codex)。既定: claude
   --auto-merge         CI Gate が通り approve した PR の自動マージ (run-merge: true) を有効にし、skip-automerge ラベルを作る。
                        以前の auto-merge.yml (approve を契機にマージ) があれば消してこれに移す
@@ -231,11 +232,12 @@ EXISTING_AUTO_MERGE="$(existing_ours .github/workflows/auto-merge.yml)"
 EXISTING_ISSUE_WORKER="$(existing_ours .github/workflows/issue-worker.yml)"
 [ -z "$EXISTING_AUTO_MERGE" ] || AUTO_MERGE=true
 EXISTING_UNBLOCK="$(existing_ours .github/workflows/unblock.yml)"
+EXISTING_FIX_REQUEST="$(existing_ours .github/workflows/fix-request.yml)"
 [ ! -e .github/workflows/issue-worker.yml ] || ISSUE_WORKER=true
 [ ! -e .github/workflows/unblock.yml ] || UNBLOCK=true
 
 if [ -z "$REF" ]; then
-	for f in "$EXISTING_CI" "$EXISTING_HOTFIX" "$EXISTING_AUTO_MERGE" "$EXISTING_ISSUE_WORKER" "$EXISTING_UNBLOCK"; do
+	for f in "$EXISTING_CI" "$EXISTING_HOTFIX" "$EXISTING_AUTO_MERGE" "$EXISTING_ISSUE_WORKER" "$EXISTING_UNBLOCK" "$EXISTING_FIX_REQUEST"; do
 		[ -n "$f" ] || continue
 		REF="$(existing_ref "$f")"
 		[ -z "$REF" ] || break
@@ -634,6 +636,40 @@ EOF
 	if grep -q '^      allowed-bots: ""\|^      allowed-users:' .github/workflows/issue-worker.yml 2>/dev/null; then
 		todo "issue-worker.yml の allowed-bots と allowed-users (指定していれば) に agent App の bot login (<app-slug>[bot]) を足す (無いと Unblock が付けたラベルで Issue Worker が起動しない)"
 	fi
+fi
+
+if [ "$FIX" = true ]; then
+	write_file .github/workflows/fix-request.yml <<EOF
+name: Fix Request
+
+on:
+  workflow_dispatch:
+    inputs:
+      pr-number:
+        description: 直す PR の番号
+        type: string
+        required: true
+      request:
+        description: 何を直すか
+        type: string
+        required: true
+
+jobs:
+  fix:
+    uses: ${ORG_REPO}/.github/workflows/fix-request.yml@${REF}
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: write
+      issues: write
+      id-token: write
+    with:
+$(with_block "$EXISTING_FIX_REQUEST" "" \
+	'pr-number=${{ inputs.pr-number }}' \
+	'request=${{ inputs.request }}' \
+	"provider=\"${PROVIDER}\"")
+    secrets: inherit
+EOF
 fi
 
 create_label() {

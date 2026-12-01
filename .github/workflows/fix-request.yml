@@ -1,0 +1,144 @@
+name: Fix Request
+
+# 人や agent の依頼で、PR の自動修正 (agent-fix.yml) を 1 回走らせる reusable workflow。
+# 発火は呼び出し側の workflow_dispatch (install.sh の --fix が書く fix-request.yml)。人は `gh workflow run` か Actions の
+# 画面から、agent は API の workflow dispatch から起動する。
+#
+# CI Gate の自動修正と違い、コンフリクトしている PR にも使える。GitHub はコンフリクトしている PR では pull_request の
+# workflow を起動しないので、CI Gate からはその PR の自動修正もコンフリクトの解消も始まらないため。
+# agent-fix.yml は修正の前に base をマージし、コンフリクトをエージェントに解消させる。
+#
+# エージェントには依頼文に加え、PR の head で最後に落ちた pull_request の run の失敗ログと未解決のレビュー指摘を
+# 文脈として渡す。push は agent App のトークンで行うので、push で CI が走り直し、その結果は CI Gate に戻る。
+#
+# 呼び出し側の書き方:
+#
+#   on:
+#     workflow_dispatch:
+#       inputs:
+#         pr-number:
+#           description: 直す PR の番号
+#           type: string
+#           required: true
+#         request:
+#           description: 何を直すか
+#           type: string
+#           required: true
+#   jobs:
+#     fix:
+#       uses: omni-stove/.github/.github/workflows/fix-request.yml@main
+#       permissions:
+#         contents: read
+#         actions: read
+#         pull-requests: write
+#         issues: write
+#         id-token: write
+#       with:
+#         pr-number: ${{ inputs.pr-number }}
+#         request: ${{ inputs.request }}
+#       secrets: inherit
+
+on:
+  workflow_call:
+    inputs:
+      pr-number:
+        description: 直す PR の番号
+        type: string
+        required: true
+      request:
+        description: 何を直すか (エージェントへの依頼文)
+        type: string
+        required: true
+      provider:
+        description: 実行する provider (claude | codex)
+        type: string
+        default: "claude"
+      tier:
+        description: モデルの tier (max | high | medium | low)
+        type: string
+        default: "medium"
+      model:
+        description: モデルを直接指定する (空なら tier から解決する)
+        type: string
+        default: ""
+      effort:
+        description: 推論 effort (low | medium | high | xhigh | max)。空なら provider の既定値
+        type: string
+        default: ""
+      allowed-bots:
+        description: bot が起こした run でもエージェントを走らせる bot 名 (カンマ区切り。'*' で全て)
+        type: string
+        default: "*"
+      instructions:
+        description: 修正指示に追記する文 (リポジトリ固有の規約や注意点)
+        type: string
+        default: ""
+    outputs:
+      usage:
+        description: 走らせたエージェントの usage の JSON 配列 (agent-fix.yml の usage)
+        value: ${{ jobs.fix.outputs.usage }}
+    secrets:
+      CLAUDE_CODE_OAUTH_TOKEN:
+        required: false
+      ANTHROPIC_API_KEY:
+        required: false
+      OPENAI_API_KEY:
+        required: false
+      AGENT_GH_APP_ID:
+        required: false
+      AGENT_GH_APP_PRIVATE_KEY:
+        required: false
+
+jobs:
+  resolve:
+    name: Resolve PR
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      pull-requests: read
+    outputs:
+      ref: ${{ steps.pr.outputs.ref }}
+      run-id: ${{ steps.pr.outputs.run-id }}
+    steps:
+      - name: Resolve PR
+        id: pr
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR: ${{ inputs.pr-number }}
+        run: |
+          set -euo pipefail
+          [[ "$PR" =~ ^[1-9][0-9]*$ ]] || { echo "::error::pr-number は PR の番号を渡す (got: ${PR})"; exit 1; }
+          pr="$(gh api "repos/${REPO}/pulls/${PR}")"
+          [ "$(jq -r '.state' <<<"$pr")" = open ] || { echo "::error::#${PR} は open な PR ではない"; exit 1; }
+          # fork のブランチには agent App のトークンで push できない。
+          [ "$(jq -r '.head.repo.full_name' <<<"$pr")" = "$REPO" ] \
+            || { echo "::error::#${PR} のブランチは fork にあり、push できない"; exit 1; }
+          ref="$(jq -r '.head.ref' <<<"$pr")"
+          sha="$(jq -r '.head.sha' <<<"$pr")"
+          run_id="$(gh api "repos/${REPO}/actions/runs?head_sha=${sha}&event=pull_request&status=failure&per_page=1" \
+            --jq '.workflow_runs[0].id // empty')"
+          {
+            echo "ref=${ref}"
+            echo "run-id=${run_id}"
+          } >> "$GITHUB_OUTPUT"
+          echo "#${PR}: ${ref} (${sha}), failed run: ${run_id:-none}"
+
+  fix:
+    needs: resolve
+    # permissions を書かず呼び出し側のものを引き継ぐ (agent-fix.yml のヘッダーを参照)。
+    uses: omni-stove/.github/.github/workflows/agent-fix.yml@main
+    with:
+      pr-number: ${{ inputs.pr-number }}
+      ref: ${{ needs.resolve.outputs.ref }}
+      trigger: request
+      request: ${{ inputs.request }}
+      workflow-run-id: ${{ needs.resolve.outputs.run-id }}
+      provider: ${{ inputs.provider }}
+      tier: ${{ inputs.tier }}
+      model: ${{ inputs.model }}
+      effort: ${{ inputs.effort }}
+      allowed-bots: ${{ inputs.allowed-bots }}
+      instructions: ${{ inputs.instructions }}
+    secrets: inherit
