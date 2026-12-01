@@ -17,10 +17,18 @@ run = "skill-kit code update"
 [lint]
 description = "Lint the shell scripts with shellcheck and the workflows with actionlint"
 run = [
-  "shellcheck -S warning install.sh skill.sh actions/*/*.sh",
+  "shellcheck -S warning install.sh skill.sh actions/*/*.sh evals/planner/scripts/*.sh",
   "actionlint",
 ]
 
 [test]
-description = "Run the bats tests (install.bats, skill.bats and the actions' *.bats)"
-run = "bats install.bats skill.bats actions/agent-run actions/adopt-issue-branch actions/regen-diff actions/apply-regen actions/create-issue-pr actions/resolve-issue actions/base-merge actions/check-conflict-resolution actions/decide-fix actions/decide-merge actions/fix-context actions/push-agent-fix actions/post-fix-result actions/unblock actions/setup-pnpm-node actions/planner-context actions/planner-report"
+description = "Run the bats tests (install.bats, skill.bats, the actions' *.bats and the planner eval's scripts)"
+run = "bats install.bats skill.bats actions/agent-run actions/adopt-issue-branch actions/regen-diff actions/apply-regen actions/create-issue-pr actions/resolve-issue actions/base-merge actions/check-conflict-resolution actions/decide-fix actions/decide-merge actions/fix-context actions/push-agent-fix actions/post-fix-result actions/unblock actions/setup-pnpm-node actions/planner-context actions/planner-report evals/planner/scripts"
+
+[eval-planner]
+description = "Run the planner eval (planner-eval.yml) on GitHub Actions at the current branch; pass inputs as -f name=value"
+run = 'gh workflow run planner-eval.yml --ref "$(git branch --show-current)"'
+
+[import-planner-fixture]
+description = "Turn a planned issue into a planner eval fixture: <owner/repo> <issue-number> <name> [--until <time>]"
+run = 'bash evals/planner/scripts/import.sh'

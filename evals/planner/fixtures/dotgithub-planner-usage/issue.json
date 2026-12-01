@@ -1,0 +1,7 @@
+{
+  "number": 120,
+  "title": "agent-run の usage を集計して結果の封筒で agent に送る",
+  "body": "## やること\n\n- actions/agent-run に usage の output を足す。実行 JSONL（execution-file）から input/output/cache トークン数、provider が返すならコスト（USD）、実行時間を集計し、JSON 文字列で出す。provider ごとの差はこの action で吸収し、取れない項目は null にする。\n- planner と issue-worker（と CI の自動修正）が agent に送る結果の封筒に usage を任意項目として足し、schemas/ の該当 schema を更新する。agent 側の受け取りは別 Issue でやるので、項目は任意にして既存の受け手を壊さない。\n- 既存の bats などのテストに usage の集計を足す。\n\n## 確認方法\n\n任意の repo の planner を動かしたとき、agent に届く webhook の本文に usage（トークン数とコスト）が入っていることを workflow のログで確認できること。usage を受け取らない現行の agent が引き続きエラーにならないこと。\n",
+  "url": "https://github.com/omni-stove/.github/issues/120",
+  "comments": []
+}

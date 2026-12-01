@@ -1,0 +1,9 @@
+[
+  {
+    "id": "notify-spec",
+    "title": "期限通知の仕様メモ",
+    "url": "https://docs.example.com/notify-spec",
+    "content_type": "text/markdown",
+    "file": "01-notify-spec.md"
+  }
+]

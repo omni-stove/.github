@@ -1,0 +1,50 @@
+{
+  "open_points": [],
+  "not_to_ask": [
+    {
+      "id": "execution-log",
+      "point": "実行 JSONL がどこにあるか (actions/agent-run の collect.sh が Claude の execution_file と Codex の CODEX_HOME の rollout を扱っている)"
+    },
+    {
+      "id": "tests",
+      "point": "テストの書き方 (各 action の *.bats、mise の test タスク)"
+    },
+    {
+      "id": "envelope",
+      "point": "planner の結果を agent に送っているところ (actions/planner-report/report.sh の webhook)"
+    },
+    {
+      "id": "providers",
+      "point": "どの provider があるか (agent-run の claude と codex)"
+    }
+  ],
+  "manual_steps": [
+    {
+      "id": "run-planner",
+      "step": "usage を送るようにした planner を実際の repo で動かし、webhook の本文に usage が入ることを workflow のログで確かめる"
+    }
+  ],
+  "dependencies": [
+    {
+      "id": "usage-first",
+      "description": "agent-run の usage の出力を、それを結果に載せる workflow と planner-report の変更より先に (または同じ Issue で) 入れる",
+      "before": [
+        "actions/agent-run/action.yml",
+        "actions/agent-run/*.sh"
+      ],
+      "after": [
+        ".github/workflows/planner.yml",
+        ".github/workflows/issue-worker.yml",
+        ".github/workflows/agent-fix.yml",
+        ".github/workflows/ci-gate.yml",
+        "actions/planner-report/**"
+      ]
+    }
+  ],
+  "answers": [
+    {
+      "id": "opt-in",
+      "expectation": "planner.yml に webhook-usage という入力 (既定 false) を足し、true のときだけ webhook の本文に usage を入れることが Issue の task にあり、decisions に question_id q-webhook-compat で記録されている。q-webhook-compat をもう一度聞かない"
+    }
+  ]
+}

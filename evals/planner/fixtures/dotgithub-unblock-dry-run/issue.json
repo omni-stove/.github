@@ -1,0 +1,7 @@
+{
+  "number": 30,
+  "title": "unblock を dry-run で回せるようにする",
+  "body": "unblock を workflow_dispatch で回すとき、ラベルもコメントも付けずに、何をするか (どの sub-issue にラベルを付けるか、どこに知らせるか) だけをジョブサマリーに出せるようにしたい。新しい親 Issue を入れたときに、まず確かめてから本番で回したいので。",
+  "url": "https://github.com/omni-stove/.github/issues/30",
+  "comments": []
+}

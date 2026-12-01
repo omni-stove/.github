@@ -1,0 +1,24 @@
+{
+  "open_points": [],
+  "not_to_ask": [
+    {
+      "id": "states",
+      "point": "unblock が何をするか、どんな状態があるか (actions/unblock/unblock.sh の冒頭に labeled / waiting / yours / unlinked / dropped が書いてある)"
+    },
+    {
+      "id": "summary",
+      "point": "どこに何を出すか (unblock.sh はすでに GITHUB_STEP_SUMMARY に結果を書いている)"
+    },
+    {
+      "id": "tests",
+      "point": "テストの書き方 (actions/unblock/unblock.bats、GH_CMD の差し替え)"
+    },
+    {
+      "id": "trigger",
+      "point": "どこから回すか (依頼に workflow_dispatch とある。unblock.yml は parents 入力を受けている)"
+    }
+  ],
+  "manual_steps": [],
+  "dependencies": [],
+  "answers": []
+}

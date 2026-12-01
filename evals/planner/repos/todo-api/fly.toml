@@ -1,0 +1,17 @@
+app = "todo-api"
+primary_region = "nrt"
+
+[build]
+
+[env]
+  DATABASE_PATH = "/data/todo.db"
+
+[[mounts]]
+  source = "todo_data"
+  destination = "/data"
+
+[http_service]
+  internal_port = 3000
+  force_https = true
+  auto_stop_machines = false
+  min_machines_running = 1
