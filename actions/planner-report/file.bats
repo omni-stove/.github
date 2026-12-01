@@ -69,25 +69,29 @@ base を見る --label implementation' "$CALLS"
   done
   ! grep -q 'issues/20/dependencies' "$CALLS"
   [ "$(jq -c '[.parent.number, (.issues | map([.key, .number]))]' <<<"$output")" = '[7,[["base",20],["fix",21],["ui",3],["check",22]]]' ]
-  grep -qF -- '- #3 ui の題 (implementation)' "$STATE/new-body"
+  grep -qxF '通知設定を作る' "$STATE/new-body"
+  ! grep -qE '決めたこと|前提にした制約|ui の題' "$STATE/new-body"
   grep -qxF 'gh issue edit 7 --remove-label planning' "$CALLS"
+  grep -qF 'gh issue edit 7 --title 通知を足す --body ' "$CALLS"
 }
 
-@test "1 件だけなら子を作らず、親の本文に計画を足して起動ラベルを外してからラベルを付ける" {
+@test "1 件だけなら子を作らず、親の本文に目的とやることを足して起動ラベルを外してからラベルを付ける" {
   export RESULT="$(jq -c --argjson i "[$(item only bug '[]')]" '.issues = $i' <<<"$BASE")"
   run bash "$SCRIPT"
   [ "$status" -eq 0 ]
   ! grep -q 'issue create' "$CALLS"
   [ "$(head -n 1 "$STATE/new-body")" = '通知を足したい' ]
   grep -qxF '<!-- planner-plan -->' "$STATE/new-body"
-  grep -qxF -- '- DB に持つ' "$STATE/new-body"
+  ! grep -qF 'DB に持つ' "$STATE/new-body"
   grep -qxF 'only をする' "$STATE/new-body"
+  grep -qF 'gh issue edit 7 --title 通知を足す --body ' "$CALLS"
+  ! grep -qF 'only の題' "$CALLS"
   [ "$(grep -n 'remove-label planning' "$CALLS" | cut -d: -f1)" -lt "$(grep -n 'add-label bug' "$CALLS" | cut -d: -f1)" ]
   [ "$(jq -c .issues <<<"$output")" = '[]' ]
 }
 
 @test "前回の計画の節は置き換える" {
-  printf '通知を足したい\n\n<!-- planner-plan -->\n## 計画\n古い' > "$STATE/body"
+  printf '通知を足したい\n\n<!-- planner-plan -->\n## 目的\n古い' > "$STATE/body"
   export RESULT="$(jq -c --argjson i "[$(item only implementation '[]')]" '.issues = $i' <<<"$BASE")"
   run bash "$SCRIPT"
   [ "$status" -eq 0 ]
