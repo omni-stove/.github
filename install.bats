@@ -629,6 +629,7 @@ YAML
   [ "$status" -eq 0 ]
   [[ "$output" == *"created	.github/workflows/fix-request.yml"* ]]
   grep -qx "  workflow_dispatch:" .github/workflows/fix-request.yml
+  grep -qxF 'run-name: fix-request #${{ inputs.pr-number }}' .github/workflows/fix-request.yml
   grep -qx "    uses: omni-stove/.github/.github/workflows/fix-request.yml@v1" .github/workflows/fix-request.yml
   grep -qxF '      pr-number: ${{ inputs.pr-number }}' .github/workflows/fix-request.yml
   grep -qxF '      request: ${{ inputs.request }}' .github/workflows/fix-request.yml

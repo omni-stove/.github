@@ -11,8 +11,11 @@ name: Fix Request
 # エージェントには依頼文に加え、PR の head で最後に落ちた pull_request の run の失敗ログと未解決のレビュー指摘を
 # 文脈として渡す。push は agent App のトークンで行うので、push で CI が走り直し、その結果は CI Gate に戻る。
 #
+# agent は呼び出し側の run-name (fix-request #<PR 番号>) で、どの PR の修正が実行中かを見分ける。
+#
 # 呼び出し側の書き方:
 #
+#   run-name: fix-request #${{ inputs.pr-number }}
 #   on:
 #     workflow_dispatch:
 #       inputs:

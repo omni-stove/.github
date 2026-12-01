@@ -641,6 +641,7 @@ fi
 if [ "$FIX" = true ]; then
 	write_file .github/workflows/fix-request.yml <<EOF
 name: Fix Request
+run-name: fix-request #\${{ inputs.pr-number }}
 
 on:
   workflow_dispatch:

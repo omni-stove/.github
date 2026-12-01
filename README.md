@@ -179,7 +179,8 @@ gh workflow run fix-request.yml -f pr-number=12 -f request='base とのコンフ
 ```
 
 agent など外から API (`POST /repos/{owner}/{repo}/actions/workflows/fix-request.yml/dispatches`) で起動するときは、
-そのトークンに **Actions: Read and write** が要る。
+そのトークンに **Actions: Read and write** が要る。run の名前は `fix-request #<PR 番号>` で、agent はこれでどの PR の
+修正が実行中かを見分ける。
 
 `unblock.yml` (install.sh の `--unblock`) は Issue が閉じたら、それを待っていた sub-issue (blocked by で待ち合わせた
 Worker のラベルの無いもの) に `bug` / `implementation` を付けて Issue Worker に着手させる。`workflow_dispatch` で
