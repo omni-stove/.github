@@ -8,7 +8,7 @@ Read the code and list the files each item changes, counting the files every cha
 
 Split the task into issues that touch disjoint files, each holding as much as one agent session can read, change and verify. When lists share a file, start with an `implementation` issue that, without changing behavior, makes the changes to the shared files, splits files later issues would edit in the middle, and adds the types and extension points they plug into. For new behavior, keep the issues off existing entry points and end with an `implementation` issue that wires them in and checks the whole path. An issue lists in `blocked_by` every issue whose files or results it needs. When one session covers the whole task, return that one issue alone.
 
-Label each issue `bug`, which fixes existing behavior, or `implementation`, which is new work at production quality with real data access and tests. Write the task as the outcome the issue delivers and the check as how a person confirms it by hand. The task names no files, steps or code.
+Label each issue `bug`, which fixes existing behavior, or `implementation`, which is new work at production quality with real data access and tests. Write the task as what to do, with the decisions it rests on, and the check as how a person confirms it by hand.
 
 Split the other issues so each runs without the user. When the user has steps only they can do on their machine, by hand or with computer use, add one `manual` issue last whose task is those steps and the checks of the other issues, in the order the user does them; its check is how the user confirms the whole task works.
 

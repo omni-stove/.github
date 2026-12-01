@@ -18,7 +18,7 @@
   "properties": {
     "title": {
       "type": "string",
-      "description": "親 Issue のタイトル。「〜する」で終える。"
+      "description": "親 Issue のタイトル。依頼のタイトルを返し、計画した中身をより正しく言い表すタイトルがあるときだけ「〜する」で終わる形に書き換える。"
     },
     "goal": {
       "type": "string",
@@ -65,7 +65,7 @@
           },
           "task": {
             "type": "string",
-            "description": "その Issue で何ができればよいか。実装の手順・コード・ファイルは書かない。"
+            "description": "その Issue で何をするかと、それが拠る決めたこと。"
           },
           "check": {
             "type": "string",

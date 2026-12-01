@@ -8,7 +8,7 @@
 #   issue type を付ける。manual はラベル付きで、他のすべての子に blocked by を張る
 # - existing_issue のある項目は作らず、その Issue を sub-issue にする
 # - 子 Issue の本文はやることと確認方法だけにする。実装の仕方は Worker に任せる
-# - 親 Issue の本文の末尾に計画を書き、起動ラベルを外す
+# - 親 Issue のタイトルを計画の title に替え (1 件だけのときも親として同じ title を使う)、本文の末尾に目的と完了条件だけを書き、起動ラベルを外す。決めたことは子 Issue の task が持ち、分割は sub-issue が示す
 #
 # 入力 (環境変数):
 #   ISSUE_NUMBER   - 親 Issue (planning ラベルが付いた Issue)
@@ -39,9 +39,7 @@ worker_label="$("$GH_CMD" issue view "$parent" --json labels --jq '[.labels[].na
 issue_id() { "$GH_CMD" api "repos/{owner}/{repo}/issues/$1" --jq .id; }
 
 plan_section="$(jq -r --arg marker "$MARKER" '
-  $marker, "## 計画\n", .goal, "\n**完了条件**: \(.done_when)",
-  (if (.decisions | length) > 0 then "\n## 決めたこと\n", (.decisions[] | (if .reason == "" then "" else " (" + .reason + ")" end) as $why | "- \(.decision)\($why)") else empty end),
-  (if (.constraints | length) > 0 then "\n## 前提にした制約\n", (.constraints[] | "- \(.)") else empty end)
+  $marker, "## 目的\n", .goal, "\n**完了条件**: \(.done_when)"
 ' <<<"$RESULT")"
 
 single="$(jq -r 'if (.issues | length) == 1 and .issues[0].label != "manual" and .issues[0].existing_issue == null then .issues[0].label else "" end' <<<"$RESULT")"
@@ -95,15 +93,12 @@ else
     | (if .label == "manual" then $children else [.blocked_by[] | $n[.]] end) as $waits
     | select(($waits | length) > 0)
     | "\($n[.key])\t\($waits | map(tostring) | join(" "))\t\(if .label == "bug" then "bug" else "-" end)"' <<<"$RESULT")
-
-  plan_section+=$'\n\n'"## 子 Issue"$'\n\n'"$(jq -r --argjson filed "$filed" '
-    .issues[] | .key as $k | ($filed[] | select(.key == $k)) as $f | "- #\($f.number) \(.title) (\(.label))"' <<<"$RESULT")"
 fi
 
 body="$("$GH_CMD" issue view "$parent" --json body --jq .body)"
 body="${body%%"$MARKER"*}"
 body="${body%"${body##*[![:space:]]}"}"
-"$GH_CMD" issue edit "$parent" --body "${body:+${body}$'\n\n'}${plan_section}" >/dev/null
+"$GH_CMD" issue edit "$parent" --title "$(jq -r .title <<<"$RESULT")" --body "${body:+${body}$'\n\n'}${plan_section}" >/dev/null
 "$GH_CMD" issue edit "$parent" --remove-label "${TRIGGER_LABEL:-planning}" >/dev/null || true
 # 起動ラベルを外してから付ける。両方付いた状態の labeled で Issue Worker と planner が同時に走らないように。
 [ -z "$single" ] || "$GH_CMD" issue edit "$parent" --add-label "$single" >/dev/null
