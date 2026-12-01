@@ -11,7 +11,6 @@ description: |
       AGENT_GITHUB_TOKEN                            (任意。github-token 入力が空のときに使う)
 
 inputs:
-  # ── 用途に固有な入力 ─────────────────────────────────────────────────
   prompt:
     description: エージェントへのタスク指示
     required: true
@@ -128,7 +127,6 @@ outputs:
 runs:
   using: composite
   steps:
-    # GitHub トークンは input 優先、無ければ env AGENT_GITHUB_TOKEN → GITHUB_TOKEN。
     - name: Resolve GitHub token
       id: gh-token
       shell: bash
@@ -302,8 +300,7 @@ runs:
         allow-bot-users: ${{ steps.prepare.outputs.codex_bot_users }}
         codex-args: ${{ inputs.extra-codex-args }}
 
-    # 出力の正規化: provider 差 (structured_output vs final-message) を吸収し、
-    # 共通の structured-output / text-output に揃える。稼働していない側の step は skip され outputs は空。
+    # 稼働していない側の step は skip され outputs は空。
     - name: Collect outputs
       id: collect
       shell: bash

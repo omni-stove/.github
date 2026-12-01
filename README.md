@@ -3,7 +3,36 @@
 omni-stove の共通 GitHub Actions (reusable workflow と composite action)。
 
 各 workflow / action の挙動・入力・出力・secrets は、その yml とヘッダーコメントが正。
-この README には、導入と GitHub 側の設定 (App / secrets / ラベル / ruleset) だけを書く。
+
+## 全体の流れ
+
+```mermaid
+flowchart TD
+    A[Issue を書く] -->|planning ラベル| P[Planner が計画を立てる]
+    P -->|未決の点あり| Q[Issue に質問をコメント<br/>人が答える]
+    Q --> P
+    P -->|未決の点なし| S[sub-issue を起票]
+    A -->|Issue Worker のラベル| W
+    S --> W[Issue Worker が実装して PR を作る]
+
+    H[人が PR を作る] --> CI
+    W --> CI[CI: lint / test と Code Review]
+    CI --> G{CI Gate}
+    G -->|通過| AP[approve → マージ]
+    G -->|失敗・指摘あり| F[エージェントが自動修正して push]
+    F --> CI
+
+    C[コンフリクトした PR] -->|fix-request を依頼<br/>人 or agent| F
+
+    AP --> CL[Issue がクローズされる]
+    CL --> U[Unblock: その Issue を待っていた<br/>sub-issue に着手ラベルを付ける]
+    U --> W
+
+    E[hotfix / revert ラベル] -.->|CI を素通しして approve| AP
+```
+
+- コンフリクトしている PR では GitHub が CI を起動しないので、CI Gate からは自動修正が始まらない。fix-request が入口になる。
+- approve の後に自動でマージするのは `run-merge` を有効にしたリポジトリだけ。
 
 ## 導入
 

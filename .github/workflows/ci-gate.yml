@@ -129,7 +129,6 @@ jobs:
     env:
       HAS_REVIEWER_APP: ${{ secrets.REVIEWER_GH_APP_ID != '' && secrets.REVIEWER_GH_APP_PRIVATE_KEY != '' }}
       HAS_AGENT_APP: ${{ secrets.AGENT_GH_APP_ID != '' && secrets.AGENT_GH_APP_PRIVATE_KEY != '' }}
-      # 緊急避難口 / コンフリクトの run では提出も修正もしない。
       FINALIZE: >-
         ${{ (inputs.finalize || inputs.run-fix || inputs.run-merge)
         && github.event_name == 'pull_request'
@@ -235,7 +234,6 @@ jobs:
           has-agent-app: ${{ env.HAS_AGENT_APP }}
           opt-out-path: ${{ inputs.fix-opt-out-path }}
 
-      # 判定の材料が揃わなかった run (どこかのステップの失敗) ではマージしない。
       - name: Decide auto-merge
         id: decide-merge
         if: >-

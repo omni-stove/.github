@@ -188,7 +188,6 @@ jobs:
         id: start
         run: echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
 
-      # 前の run が push したまま PR を作れずに終わったブランチがあれば、エージェントをやり直さずにそれを PR にする。
       - name: Adopt existing branch
         id: adopt
         uses: omni-stove/.github/actions/adopt-issue-branch@main
@@ -228,7 +227,6 @@ jobs:
           fi
 
       # commit / push / PR 作成は後段の step が握るので、エージェントには編集だけさせる。
-      # 構造化出力は PR の文面になる。
       - name: Run agent
         id: agent
         if: steps.adopt.outputs.pr-url == ''

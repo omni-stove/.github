@@ -50,28 +50,22 @@ EXCLUDE_PATTERNS="${EXCLUDE_PATTERNS:-}"
 should_exclude() {
   local path="$1" pat
   case "$path" in
-    # ドキュメント類
     *.md | *.mdx | */docs/* | docs/*) return 0 ;;
-    # 自動生成物
     */generated/* | generated/* | *.gen.* | */swagger.json | */openapi.json) return 0 ;;
-    # スナップショット
     *.snap | */__snapshots__/*) return 0 ;;
-    # i18n / メッセージ
     */messages/* | messages/* | */locales/* | locales/* | *.po) return 0 ;;
-    # lockfile (依存解決の結果。差分が巨大でレビューの意味がない)
+    # 差分が巨大でレビューの意味がない。
     pnpm-lock.yaml | */pnpm-lock.yaml | package-lock.json | */package-lock.json) return 0 ;;
     yarn.lock | */yarn.lock | *.lock) return 0 ;;
-    # ビルド / 型キャッシュ・ミニファイ済み成果物
     *.tsbuildinfo | *.min.js | *.min.css) return 0 ;;
     # GitHub Actions が規約パスで読む定型データ
     .github/labeler.yml | .github/sync.yml | .github/dependabot.yml | .github/renovate.json) return 0 ;;
     */.github/ISSUE_TEMPLATE/*.yml | .github/ISSUE_TEMPLATE/*.yml) return 0 ;;
-    # ツール設定 json (定型。差分レビューの意味が薄い)
+    # 定型。差分レビューの意味が薄い。
     tsconfig*.json | */tsconfig*.json) return 0 ;;
     biome.json | */biome.json | turbo.json | */turbo.json) return 0 ;;
-    # 画像・バイナリ・図 (diff が読めない / 巨大 1 行になる)
+    # diff が読めない / 巨大 1 行になる。
     *.svg | *.webp | *.png | *.jpg | *.jpeg | *.gif | *.ico | *.excalidraw) return 0 ;;
-    # Prisma の自動生成マイグレーション
     */prisma/migrations/*) return 0 ;;
   esac
   while IFS= read -r pat; do
@@ -225,8 +219,6 @@ main() {
   local raw
   raw="$(fetch_diff)"
 
-  # 除外対象のブロックを落とした diff を組み立てる。最初の `diff --git` を見るまでの行は
-  # 空 path のブロックとしてレビュー対象から破棄する。
   local filtered="" block="" path="" kept=0 dropped=0
   local -a kept_paths=() kept_blocks=()
   flush() {
@@ -261,9 +253,8 @@ main() {
     diff_out="$filtered"
     inlined=$kept
   else
-    # 一覧の注記ぶんを残して、収まるファイルからインラインに詰める。収まらないファイルを
-    # 飛ばして後続を詰め続けるのは、大きい 1 ファイルのせいで後ろの小さいファイルまで
-    # インラインから外さないため。
+    # 収まらないファイルを飛ばして後続を詰め続けるのは、大きい 1 ファイルのせいで
+    # 後ろの小さいファイルまでインラインから外さないため。
     local note_budget=$((MAX_BYTES / 4 < 8000 ? MAX_BYTES / 4 : 8000))
     local remaining=$((MAX_BYTES - note_budget)) list="" i size dest note
     diff_out=""
@@ -317,7 +308,6 @@ inlined diff.
   pr_comments="$(inline_or_save pr_comments "PR comments" "$pr_comments")"
   pr_review_threads="$(inline_or_save pr_review_threads "review threads" "$pr_review_threads")"
 
-  # 除外後にレビュー対象ファイルが 1 つも残らなかったら empty=true を出す。
   # 呼び出し側はこれを見て Code Review ステップ自体をスキップする。
   local emit_empty=false
   [ "$kept" -eq 0 ] && emit_empty=true
