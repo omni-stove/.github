@@ -524,7 +524,7 @@ YAML
   grep -q "label create implementation --color 0e8a16" "$GH_LOG"
   grep -q "label create security --color e11d21" "$GH_LOG"
   [[ "$output" == *"todo	gh secret set OPENAI_API_KEY"* ]]
-  [[ "$output" == *"todo	PR を作る agent 用 GitHub App (reviewer とは別) の AGENT_GH_APP_ID / AGENT_GH_APP_PRIVATE_KEY"* ]]
+  [[ "$output" == *"todo	PR を作り自動修正を push する agent 用 GitHub App (reviewer とは別) の AGENT_GH_APP_ID / AGENT_GH_APP_PRIVATE_KEY"* ]]
   [[ "$output" != *"REVIEWER_GH_APP_ID"* ]]
 }
 
@@ -543,7 +543,7 @@ YAML
   grep -qxF "    types: [closed]" .github/workflows/unblock.yml
   grep -qx "  workflow_dispatch:" .github/workflows/unblock.yml
   grep -qx "    secrets: inherit" .github/workflows/unblock.yml
-  [[ "$output" == *"todo	PR を作る agent 用 GitHub App (reviewer とは別) の AGENT_GH_APP_ID / AGENT_GH_APP_PRIVATE_KEY"* ]]
+  [[ "$output" == *"todo	PR を作り自動修正を push する agent 用 GitHub App (reviewer とは別) の AGENT_GH_APP_ID / AGENT_GH_APP_PRIVATE_KEY"* ]]
   [[ "$output" != *"agent App の bot login"* ]]
 }
 
