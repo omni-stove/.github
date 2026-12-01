@@ -52,17 +52,15 @@ no_comments() { for n in "$@"; do fixture "issues/$n/comments" '[]'; done; }
   [ "$status" -eq 2 ]
 }
 
-@test "labels a sub-issue whose blockers all completed, bug for a Bug type, and tells the parent" {
+@test "labels a sub-issue whose blockers all completed, bug for a Bug type, without commenting" {
   fixture issues/5/dependencies/blocking "[$(issue 7 '[]' '{"name":"Bug"}'),$(issue 8 '[{"name":"implementation"}]')]"
   fixture issues/7/parent '{"number":3}'
   fixture issues/7/dependencies/blocked_by "[$(blocker 5 closed '"completed"'),$(blocker 6 closed '"completed"')]"
-  no_comments 3
   CLOSED_ISSUE=5 run --separate-stderr "$SCRIPT"
   [ "$status" -eq 0 ]
   [ "$output" = "$(printf 'labeled\t7\tbug\tt7\tu7\t')" ]
   grep -qx 'gh issue edit 7 --add-label bug' "$CALLS"
-  grep -q 'gh issue comment 3 --body <!-- unblock:labeled:7 -->' "$CALLS"
-  grep -q '#5 #6 がすべて完了' "$CALLS"
+  ! grep -q 'gh issue comment' "$CALLS" || false
   ! grep -q 'issues/8/' "$CALLS" || false
 }
 
