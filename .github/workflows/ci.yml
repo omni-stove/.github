@@ -6,8 +6,9 @@ name: CI
 #                  outputs.review が 'true' のときだけ走らせる (コンフリクトを解消しただけの push ではレビューを飛ばす)
 #   ci.yml (これ)  Code Review。指摘をインラインコメントにする
 #   自前のジョブ   lint / test / build。reusable workflow はジョブを入力として受け取れないため呼び出し側に書く。
-#                  lockfile / 生成物を作り直したら actions/regen-diff を呼ぶ。agent App を渡すとその場で PR に
-#                  push し、渡さないと差分を CI Gate に渡す
+#                  エージェントは依存を持たないので、ツールチェーンが要る仕上げ (lockfile・生成物の作り直しと
+#                  整形) は依存を入れたジョブがまとめて行い、直後に actions/regen-diff を呼ぶ。agent App を渡すと
+#                  その場で PR に push し、渡さないと差分を CI Gate に渡す
 #   ci-gate.yml    全ジョブの結果を単一の必須チェック "CI Gate" に集約し、approve / request-changes と自動修正を行う
 #
 #   jobs:
@@ -25,12 +26,16 @@ name: CI
 #       steps:
 #         - uses: actions/checkout@v6
 #         - ...                       # 作り直しのコマンド (pnpm install --no-frozen-lockfile など)
+#         - ...                       # 整形 (pnpm biome check --write など。意味の変わる修正は含めない)
 #         - uses: omni-stove/.github/actions/regen-diff@main
+#           if: "!cancelled()"        # 整形が直せない違反で落ちても、直せた分は push する
 #           with:
-#             pathspec: pnpm-lock.yaml
+#             pathspec: |
+#               pnpm-lock.yaml
+#               src
 #             app-id: ${{ secrets.AGENT_GH_APP_ID }}
 #             app-private-key: ${{ secrets.AGENT_GH_APP_PRIVATE_KEY }}
-#         - ...                       # lint
+#         - ...                       # 自動修正の無いルールの検査と typecheck
 #     ci:
 #       needs: [precheck, checks, lint]
 #       if: always()
@@ -41,6 +46,10 @@ name: CI
 #         review-comments: ${{ needs.checks.outputs.review-comments }}
 #         review-result: ${{ needs.checks.outputs.review-result }}
 #       secrets: inherit
+#
+# 仕上げをジョブごとに分けて regen-diff しないのは、ジョブの数だけ push と run が起き、整形の pathspec がソース全体に
+# 及んで他のジョブの pathspec と重なりやすいため。1 つのジョブで 1 つの patch にすれば、次の run は仕上げを全部含む
+# 1 つのコミットを検証する。
 #
 # 前処理をこの workflow に含めないのは、呼び出し側の needs が呼んだ workflow の全ジョブの完了を待つため。
 # 含めると lint / test が Code Review の終わりまで始まらず、Code Review が落ちると lint / test が走らない。
