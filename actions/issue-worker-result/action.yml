@@ -1,0 +1,41 @@
+name: Issue Worker Result
+description: |
+  Issue Worker の 1 回の実行を schemas/issue-worker-result.schema.json の形の JSON にまとめる。
+  ロジックとテストは issue-worker-result.sh / issue-worker-result.bats を参照。
+
+inputs:
+  mode:
+    description: actions/resolve-issue の mode (fix | security-fix | proto | implement)
+    required: true
+  issue-number:
+    description: 作業した Issue 番号
+    required: true
+  label:
+    description: この実行を起動したラベル
+    required: true
+  pr-number:
+    description: 開いたか更新した PR の番号。無ければ空
+    required: false
+    default: ""
+  structured:
+    description: エージェントの構造化出力 (JSON 文字列)。preview_paths を読む。エージェントを走らせなかったら空
+    required: false
+    default: ""
+
+outputs:
+  result:
+    description: 実行の結果 (schemas/issue-worker-result.schema.json)
+    value: ${{ steps.result.outputs.result }}
+
+runs:
+  using: composite
+  steps:
+    - id: result
+      shell: bash
+      env:
+        MODE: ${{ inputs.mode }}
+        ISSUE_NUMBER: ${{ inputs.issue-number }}
+        LABEL: ${{ inputs.label }}
+        PR_NUMBER: ${{ inputs.pr-number }}
+        STRUCTURED: ${{ inputs.structured }}
+      run: bash "$GITHUB_ACTION_PATH/issue-worker-result.sh"
