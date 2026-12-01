@@ -14,6 +14,11 @@ name: Precheck
 #   レビューの対象の PR 自身の差分は解消でほとんど変わらないが、base の変更との組み合わせはまだ誰も検証していないため。
 #   bot (エージェント) が作ったマージは解消だけでも resolution-only にせず、Code Review も回す。
 #   CI Gate はこの run で approve / request-changes を提出しない。
+# - CI Gate が前の run で仕上げ (lockfile・生成物・整形) の差分を積んだ push で、その run の lint / test が積んだ後と
+#   同じ tree を検証済みなら (actions/inherit-verification)、proceed を 'false'、inherited を 'true' にして lint / test を
+#   飛ばす。CI Gate は引き継いだ結果で判定する。Code Review は回す。tree が同じなら中身も同じなので結果も同じになる。
+#   bot の push で同じリポジトリの PR に限るのは、記録の artifact を PR のコードを実行したジョブも上げられるため。
+#   CI Gate が積んだコミットの push は agent App (bot) なので、人の push を巻き込まずに済む。
 
 on:
   workflow_call:
@@ -30,6 +35,15 @@ on:
       resolution-only:
         description: CI Gate を通った head のコンフリクトを解消しただけの push なら 'true'
         value: ${{ jobs.precheck.outputs.resolution-only }}
+      inherited:
+        description: 前の run が同じ tree を検証済みで、その結果を引き継いだら 'true'
+        value: ${{ jobs.precheck.outputs.inherited }}
+      inherited-results:
+        description: 引き継いだ lint / test の結果 (ジョブ ID から result への JSON オブジェクト)
+        value: ${{ jobs.precheck.outputs.inherited-results }}
+      inherited-run-id:
+        description: 引き継いだ結果を出した run の ID (自動修正はこの run の失敗ログを読む)
+        value: ${{ jobs.precheck.outputs.inherited-run-id }}
 
 jobs:
   precheck:
@@ -41,14 +55,17 @@ jobs:
         && !startsWith(github.head_ref, 'revert-'))
     runs-on: ubuntu-latest
     timeout-minutes: 5
-    # permissions を書かず呼び出し側のジョブから受け継ぐ。解消の判定に contents: read / checks: read が要るが、
-    # ここで要求すると、それを渡していない呼び出し側の workflow がまるごと起動しなくなるため。
+    # permissions を書かず呼び出し側のジョブから受け継ぐ。解消の判定に contents: read / checks: read、引き継ぎに
+    # actions: read が要るが、ここで要求すると、それを渡していない呼び出し側の workflow がまるごと起動しなくなるため。
     # 渡されていなければ判定が失敗し、CI を回す側に倒れる。
     outputs:
-      proceed: ${{ steps.conflict.outputs.conflicted != 'true' }}
+      proceed: ${{ steps.conflict.outputs.conflicted != 'true' && steps.inherit.outputs.inherited != 'true' }}
       review: ${{ steps.conflict.outputs.conflicted != 'true' && steps.resolution.outputs.only != 'true' }}
       conflicted: ${{ steps.conflict.outputs.conflicted || 'false' }}
       resolution-only: ${{ steps.resolution.outputs.only || 'false' }}
+      inherited: ${{ steps.inherit.outputs.inherited || 'false' }}
+      inherited-results: ${{ steps.inherit.outputs.results }}
+      inherited-run-id: ${{ steps.inherit.outputs.run-id }}
     steps:
       - name: Check PR conflict
         id: conflict
@@ -56,6 +73,17 @@ jobs:
         uses: omni-stove/.github/actions/check-pr-conflict@main
         with:
           pr-number: ${{ github.event.pull_request.number }}
+
+      # 権限 (actions: read) が無いなどで引き継げなければ、lint / test を回す側に倒れる。
+      - name: Inherit a verified tree
+        id: inherit
+        if: >-
+          github.event_name == 'pull_request' && github.event.action == 'synchronize'
+          && steps.conflict.outputs.conflicted != 'true'
+          && github.event.pull_request.head.repo.full_name == github.repository
+          && github.event.sender.type == 'Bot'
+        continue-on-error: true
+        uses: omni-stove/.github/actions/inherit-verification@main
 
       - name: Checkout for the conflict resolution check
         id: checkout

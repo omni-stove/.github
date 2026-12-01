@@ -143,8 +143,9 @@ Lint / Test / Review の個別ジョブは登録しない (スキップ時に pe
 - **Unblock** (`--unblock` で入る): ラベルは agent App が付けるので、`issue-worker.yml` で `allowed-bots: ""` や
   `allowed-users` を指定しているなら agent App の bot login を足す。
 - **仕上げ (lockfile / 生成物 / 整形)**: エージェントは依存を持たずに編集するので、ツールチェーンが要る仕上げは CI が
-  行う。依存を入れたジョブで作り直しと formatter をまとめて掛け、直後に `actions/regen-diff` を呼ぶ。差分は PR に
-  コミットされるので、整形の違反では CI は落ちない。書き方は `actions/regen-diff/action.yml` と `ci.yml` のヘッダー。
+  行う。lint / test のどのジョブも、依存を入れた直後に同じ仕上げを掛けて `actions/regen-diff` を呼び、それから検査する。
+  差分は CI Gate が PR にコミットするので、整形の違反では CI は落ちない。仕上げたコミットの CI は前の run の結果を
+  引き継ぎ、依存を入れ直さない (`permissions` に `actions: read` が要る)。書き方は `ci.yml` のヘッダー。
 - **Planner**: install.sh はまだ入れないので、`planner.yml` のヘッダーの呼び出し workflow を書き、
   `gh label create planning` でラベルを作る。
 

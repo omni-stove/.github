@@ -50,8 +50,17 @@ teardown() {
   [ "$(cat pnpm-lock.yaml)" = 'lock: 1' ]
 }
 
-@test "stops with conflict when a patch does not apply" {
+@test "applies a patch only once when jobs made the same one" {
   cp "$PATCH_DIR/regen-lint/regen.patch" "$PATCH_DIR/regen-test/regen.patch"
+  run bash "$SCRIPT"
+  [ "$status" -eq 0 ]
+  grep -qx 'result=applied' "$GITHUB_OUTPUT"
+  [ "$(cat pnpm-lock.yaml)" = 'lock: 2' ]
+  [[ "$output" == *"skipping regen-test/regen.patch"* ]]
+}
+
+@test "stops with conflict when a patch does not apply" {
+  sed 's/lock: 2/lock: 3/' "$PATCH_DIR/regen-lint/regen.patch" > "$PATCH_DIR/regen-test/regen.patch"
   run bash "$SCRIPT"
   [ "$status" -eq 0 ]
   grep -qx 'result=conflict' "$GITHUB_OUTPUT"
