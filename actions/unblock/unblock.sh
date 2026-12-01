@@ -8,7 +8,7 @@
 #
 # 無人で動くため、着手してよいか判断が要るものはラベルを付けずコメントで知らせるだけにする。
 # 判断は手元の unblock skill か、手でラベルを付けることに残す。
-#   labeled   blocker がすべて completed → ラベルを付け、親に知らせる
+#   labeled   blocker がすべて completed → ラベルを付ける
 #   waiting   open の blocker が残る → 何もしない
 #   yours     manual で open の blocker が無い → manual Issue に作成者宛てで知らせる
 #   unlinked  blocker が設定されていない → 親に知らせる
@@ -84,12 +84,10 @@ while IFS=$'\t' read -r parent number label author title url; do
     --jq '.[] | "\(.number) \(.state) \(.state_reason)"')"
   open=
   dropped=
-  done_=
   while read -r n s r; do
     [ -n "$n" ] || continue
     if [ "$s" = open ]; then open="$open #$n"
-    elif [ "$r" = completed ]; then done_="$done_ #$n"
-    else dropped="$dropped #$n"; fi
+    elif [ "$r" != completed ]; then dropped="$dropped #$n"; fi
   done <<< "$blockers"
   if [ -n "$open" ]; then state=waiting; left="${open# }"
   elif [ "$label" = manual ]; then state=yours; left="${dropped# }"
@@ -100,7 +98,6 @@ while IFS=$'\t' read -r parent number label author title url; do
   case "$state" in
     labeled)
       gh issue edit "$number" --add-label "$label" >/dev/null
-      comment_once "$parent" "labeled:$number" "#$number に \`$label\` を付けた。待っていた ${done_# } がすべて完了したため Issue Worker が着手する。"
       ;;
     yours)
       msg="@$author 待っていた Issue がすべて閉じたので、この作業に着手できる。終えたら completed で閉じると、これを待つ Issue が進む。"
