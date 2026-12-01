@@ -2,7 +2,8 @@ name: Planner Context
 description: |
   planner の入力 (Issue の本文とコメント、前回の結果、open な Issue、agent の API から取った判断材料の原文) を
   checkout の中のコミットしない .planner/ に置き、エージェントに渡すプロンプトと出力の JSON Schema を返す。
-  ロジックとテストは collect.sh / collect.bats を参照。
+  あわせて、エージェントに checkout の外を読ませない Claude Code の settings を返す。
+  ロジックとテストは collect.sh / collect.bats と read-deny.sh / read-deny.bats を参照。
 
   agent の API の token は with ではなく env AGENT_API_TOKEN で受ける (composite action は secrets を直接参照できないため)。
 
@@ -46,6 +47,9 @@ outputs:
   truncated:
     description: 上限に収まらなかった判断材料 (JSON 配列)
     value: ${{ steps.collect.outputs.truncated }}
+  settings:
+    description: checkout の外の読み取りを塞ぐ Claude Code の settings (permissions.deny、1 行の JSON)
+    value: ${{ steps.deny.outputs.settings }}
 
 runs:
   using: composite
@@ -62,3 +66,8 @@ runs:
         GH_TOKEN: ${{ inputs.github-token }}
         GH_REPO: ${{ github.repository }}
       run: bash "$GITHUB_ACTION_PATH/collect.sh"
+
+    - name: Deny reads outside the workspace
+      id: deny
+      shell: bash
+      run: bash "$GITHUB_ACTION_PATH/read-deny.sh"

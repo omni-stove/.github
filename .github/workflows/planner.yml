@@ -28,6 +28,7 @@ name: Planner
 #
 # エージェントには Read / Glob / Grep だけを渡す。claude-code-action は渡した GitHub トークンを Claude のプロセスの
 # GH_TOKEN / GITHUB_TOKEN に入れ、Bash があれば gh auth token や /proc/self/environ で読めるため。
+# Read も checkout の中だけに絞る (planner-context の settings)。runner の一時ディレクトリや dotfiles に秘密が残るため。
 # agent の API の token と webhook の鍵は入力を集める step と結果を返す step だけに渡し、エージェントの job の
 # GitHub トークンは読み取りだけにする (コメントと起票は別の job が書く)。
 
@@ -162,12 +163,7 @@ jobs:
           allowed-tools: "Read,Glob,Grep"
           disallowed-tools: "Bash,Edit,Write,NotebookEdit,WebFetch,WebSearch,Task,Agent,TodoWrite,Skill"
           permission-profile: read-only
-          settings: |
-            {
-              "permissions": {
-                "deny": ["Read(//proc/**)", "Read(//sys/**)", "Read(//dev/**)", "Read(//home/**)", "Read(//root/**)", "Read(//tmp/**)", "Read(//etc/**)"]
-              }
-            }
+          settings: ${{ steps.context.outputs.settings }}
           system-prompt: "Always output in Japanese."
           json-schema: ${{ steps.context.outputs.schema }}
           # 判断材料を読む指示を先頭に置いた固定の文にする。計画し直すたびに同じ前置きと同じ順の資料の読み込みから
