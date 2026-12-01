@@ -55,6 +55,12 @@ on:
         description: 結果を POST する agent の webhook。空なら Issue へのコメントだけ
         type: string
         default: ""
+      webhook-usage:
+        description: >
+          webhook の本文にエージェントの usage (schemas/agent-usage.schema.json) を入れる。usage を知らない agent は
+          本文を拒むため、受け取れるようになった agent だけが true にする
+        type: boolean
+        default: false
       max-reference-bytes:
         description: 判断材料の合計の上限 (バイト)
         type: string
@@ -124,6 +130,7 @@ jobs:
       truncated: ${{ steps.context.outputs.truncated }}
       outcome: ${{ steps.agent.outcome }}
       structured: ${{ steps.agent.outputs.structured-output }}
+      usage: ${{ steps.agent.outputs.usage }}
     steps:
       - uses: actions/checkout@v6
         with:
@@ -202,6 +209,8 @@ jobs:
           structured: ${{ needs.plan.outputs.structured }}
           truncated: ${{ needs.plan.outputs.truncated || '[]' }}
           webhook-url: ${{ inputs.webhook-url }}
+          usage: ${{ needs.plan.outputs.usage }}
+          webhook-usage: ${{ inputs.webhook-usage }}
           github-token: ${{ github.token }}
           file-github-token: ${{ steps.app.outputs.token }}
           trigger-label: ${{ inputs.trigger-label }}

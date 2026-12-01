@@ -32,7 +32,7 @@ STUB
   export GH_CMD="$BATS_TEST_TMPDIR/gh" CURL_CMD="$BATS_TEST_TMPDIR/curl"
   export GH_REPO=omni-stove/app ISSUE_NUMBER=7 RUN_ID=42 RUN_URL=https://github.com/omni-stove/app/actions/runs/42
   export AGENT_OUTCOME=success TRUNCATED='[]'
-  unset WEBHOOK_URL AGENT_WEBHOOK_SECRET
+  unset WEBHOOK_URL AGENT_WEBHOOK_SECRET USAGE WEBHOOK_USAGE
   STRUCTURED="$(cat <<'JSON'
 {"title": "通知を足す", "goal": "通知設定を作る", "done_when": "設定画面で通知を切り替えられる",
  "issues": [
@@ -70,6 +70,28 @@ JSON
   grep -qF "header X-Planner-Signature: sha256=${expected}" "$CALLS"
   [ "$(jq -c '[.repo, .issue, .run_id, .status, .result.title, .truncated_references[0].id, .error]' "$PAYLOAD")" = '["omni-stove/app",7,"42","succeeded","通知を足す","spec",""]' ]
   grep -qF '仕様 (22 バイト): 渡していない' "$BODY"
+}
+
+@test "webhook-usage が false なら usage が渡っても本文に入れない" {
+  USAGE='{"provider":"claude","model":"m","input_tokens":1,"output_tokens":2,"cache_read_input_tokens":3,"cache_creation_input_tokens":4,"cost_usd":0.5,"duration_ms":6}' \
+    WEBHOOK_URL=https://agent.example/w AGENT_WEBHOOK_SECRET=k run bash "$SCRIPT"
+  [ "$status" -eq 0 ]
+  [ "$(jq 'has("usage")' "$PAYLOAD")" = false ]
+}
+
+@test "webhook-usage が true なら usage を本文に入れて署名する" {
+  USAGE='{"provider":"claude","model":"m","input_tokens":1,"output_tokens":2,"cache_read_input_tokens":3,"cache_creation_input_tokens":4,"cost_usd":0.5,"duration_ms":6}' \
+    WEBHOOK_USAGE=true WEBHOOK_URL=https://agent.example/w AGENT_WEBHOOK_SECRET=k run bash "$SCRIPT"
+  [ "$status" -eq 0 ]
+  [ "$(jq -c '[.usage.input_tokens, .usage.cost_usd]' "$PAYLOAD")" = '[1,0.5]' ]
+  expected="$(printf '%s' "$(cat "$PAYLOAD")" | openssl dgst -sha256 -hmac k -hex | sed 's/^.*= *//')"
+  grep -qF "header X-Planner-Signature: sha256=${expected}" "$CALLS"
+}
+
+@test "webhook-usage が true でも usage が取れなければ null を入れる" {
+  USAGE= WEBHOOK_USAGE=true AGENT_OUTCOME=failure STRUCTURED= WEBHOOK_URL=https://agent.example/w AGENT_WEBHOOK_SECRET=k run bash "$SCRIPT"
+  [ "$status" -ne 0 ]
+  [ "$(jq -c '[.status, .usage]' "$PAYLOAD")" = '["failed",null]' ]
 }
 
 @test "エージェントが失敗したら failed を送って落ちる" {

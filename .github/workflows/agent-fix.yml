@@ -80,6 +80,12 @@ on:
         description: 使わない。渡している呼び出し側を壊さないよう受け取るだけ
         type: string
         default: "24"
+    outputs:
+      usage:
+        description: >
+          走らせたエージェントの usage (schemas/agent-usage.schema.json) の JSON 配列。コンフリクトの解消と修正の順で、
+          走らせなかったものは入れない
+        value: ${{ jobs.fix.outputs.usage }}
     secrets:
       CLAUDE_CODE_OAUTH_TOKEN:
         required: false
@@ -102,6 +108,8 @@ jobs:
     name: Agent Fix
     runs-on: ubuntu-latest
     timeout-minutes: 45
+    outputs:
+      usage: ${{ steps.usage.outputs.usage }}
     # permissions を書かず呼び出し側のものを引き継ぐ (失敗ログの取得に actions: read、コメントに
     # pull-requests / issues: write、エージェントに id-token: write)。書くと、actions: read を渡していない
     # 呼び出し側が読み込み時に権限超過で落ちる。push は agent App のトークンで行うので contents: write は要らない。
@@ -300,3 +308,24 @@ jobs:
           rate-limited: ${{ steps.agent.outputs.rate-limited }}
           rate-limit-reset: ${{ steps.agent.outputs.rate-limit-reset }}
           github-token: ${{ steps.app.outputs.token }}
+
+      # agent は run の完了を受けて、この artifact から usage を読む (workflow_call の出力は呼び出し側の run の外から読めない)。
+      - name: Save usage
+        id: usage
+        if: ${{ !cancelled() && (steps.resolve.outputs.usage != '' || steps.agent.outputs.usage != '') }}
+        env:
+          RESOLVE_USAGE: ${{ steps.resolve.outputs.usage }}
+          FIX_USAGE: ${{ steps.agent.outputs.usage }}
+        run: |
+          usage="$(printf '%s\n' "$RESOLVE_USAGE" "$FIX_USAGE" | jq -cs '.')"
+          mkdir -p "$RUNNER_TEMP/agent-usage"
+          printf '%s\n' "$usage" > "$RUNNER_TEMP/agent-usage/usage.json"
+          echo "usage=${usage}" >> "$GITHUB_OUTPUT"
+
+      - name: Upload usage
+        if: ${{ !cancelled() && steps.usage.outcome == 'success' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: agent-usage
+          path: ${{ runner.temp }}/agent-usage/usage.json
+          retention-days: 30

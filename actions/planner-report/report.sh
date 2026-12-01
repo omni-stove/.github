@@ -10,6 +10,8 @@
 #   STRUCTURED            - エージェントの構造化出力 (schemas/planner-result.schema.json)
 #   TRUNCATED             - 上限に収まらなかった判断材料 (JSON 配列)
 #   WEBHOOK_URL           - agent の webhook。空なら POST しない
+#   USAGE                 - エージェントの usage (schemas/agent-usage.schema.json)。空や JSON でなければ null
+#   WEBHOOK_USAGE         - true なら webhook の本文に usage を入れる
 #   FILE_GH_TOKEN         - 起票に使う agent App のトークン。空なら起票しない
 #   TRIGGER_LABEL         - 起票したら親 Issue から外す起動ラベル
 #   AGENT_WEBHOOK_SECRET  - 署名の鍵
@@ -107,6 +109,12 @@ if [ -n "${WEBHOOK_URL:-}" ]; then
   payload="$(jq -cn --arg repo "$GH_REPO" --argjson issue "$ISSUE_NUMBER" --arg run_id "${RUN_ID:-}" --arg run_url "${RUN_URL:-}" \
     --arg status "$status" --argjson result "$result" --argjson truncated "$truncated" --arg error "$error" --argjson filed "$filed" \
     '{repo: $repo, issue: $issue, run_id: $run_id, run_url: $run_url, status: $status, result: $result, filed: $filed, truncated_references: $truncated, error: $error}')"
+  if [ "${WEBHOOK_USAGE:-false}" = true ]; then
+    usage="${USAGE:-}"
+    jq -e 'type == "object"' >/dev/null 2>&1 <<<"$usage" || usage=null
+    payload="$(jq -c --argjson usage "$usage" '. + {usage: $usage}' <<<"$payload")"
+    echo "webhook の本文に入れた usage: ${usage}"
+  fi
   signature="$(printf '%s' "$payload" | openssl dgst -sha256 -hmac "$AGENT_WEBHOOK_SECRET" -hex | sed 's/^.*= *//')"
   printf '%s' "$payload" | "$CURL_CMD" -fsS --retry 3 --retry-all-errors -X POST \
     -H 'Content-Type: application/json' -H "X-Planner-Signature: sha256=${signature}" \

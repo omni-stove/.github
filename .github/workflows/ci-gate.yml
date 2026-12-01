@@ -95,6 +95,10 @@ on:
         description: 使わない。渡している呼び出し側を壊さないよう受け取るだけ
         type: string
         default: "24"
+    outputs:
+      fix-usage:
+        description: 自動修正のエージェントの usage の JSON 配列 (agent-fix.yml の usage)。自動修正を走らせなかったら空
+        value: ${{ jobs.fix.outputs.usage }}
     secrets:
       REVIEWER_GH_APP_ID:
         required: false

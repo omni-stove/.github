@@ -102,6 +102,9 @@ on:
       pr-url:
         description: 作成した PR の URL。作らなかったら空
         value: ${{ jobs.work.outputs.pr-url }}
+      usage:
+        description: エージェントの usage (schemas/agent-usage.schema.json)。エージェントを走らせなかったら空
+        value: ${{ jobs.work.outputs.usage }}
 
 jobs:
   # 走らせるかどうかと決定論で決まる値を先に確定し、走らせないラベルでは checkout すらしない。
@@ -160,6 +163,7 @@ jobs:
       HAS_AGENT_APP: ${{ secrets.AGENT_GH_APP_ID != '' && secrets.AGENT_GH_APP_PRIVATE_KEY != '' }}
     outputs:
       pr-url: ${{ steps.adopt.outputs.pr-url || steps.pr.outputs.pr-url }}
+      usage: ${{ steps.agent.outputs.usage }}
     steps:
       - name: Generate agent App token
         id: app
@@ -271,3 +275,20 @@ jobs:
           github-token: ${{ steps.app.outputs.token || github.token }}
           git-user-name: ${{ steps.app.outputs.bot-login || 'github-actions[bot]' }}
           git-user-email: ${{ steps.app.outputs.bot-login && format('{0}@users.noreply.github.com', steps.app.outputs.bot-login) || '41898282+github-actions[bot]@users.noreply.github.com' }}
+
+      # agent は run の完了を受けて、この artifact から usage を読む (workflow_call の出力は呼び出し側の run の外から読めない)。
+      - name: Save usage
+        if: ${{ !cancelled() && steps.agent.outputs.usage != '' }}
+        env:
+          USAGE: ${{ steps.agent.outputs.usage }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/agent-usage"
+          printf '%s\n' "$USAGE" > "$RUNNER_TEMP/agent-usage/usage.json"
+
+      - name: Upload usage
+        if: ${{ !cancelled() && steps.agent.outputs.usage != '' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: agent-usage
+          path: ${{ runner.temp }}/agent-usage/usage.json
+          retention-days: 30
