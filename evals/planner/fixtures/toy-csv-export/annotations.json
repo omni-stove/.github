@@ -1,0 +1,28 @@
+{
+  "open_points": [],
+  "not_to_ask": [
+    {
+      "id": "columns",
+      "point": "どの列をどの順で出すか、期限や状態の書き方 (仕様にある)"
+    },
+    {
+      "id": "encoding",
+      "point": "文字コードと改行 (仕様に BOM 付き UTF-8、CRLF)"
+    },
+    {
+      "id": "endpoint",
+      "point": "URL とファイル名 (仕様に GET /api/tasks.csv、tasks-YYYYMMDD.csv)"
+    },
+    {
+      "id": "access",
+      "point": "誰が使えるか (仕様に、API と同じく誰でも)"
+    },
+    {
+      "id": "ui",
+      "point": "画面のどこに置くか (仕様に一覧の上のリンク)"
+    }
+  ],
+  "manual_steps": [],
+  "dependencies": [],
+  "answers": []
+}

@@ -1,0 +1,9 @@
+[
+  {
+    "id": "auth-memo",
+    "title": "ログインの方針メモ",
+    "url": "https://docs.example.com/auth-memo",
+    "content_type": "text/markdown",
+    "file": "01-auth-memo.md"
+  }
+]

@@ -1,0 +1,16 @@
+[
+  {
+    "number": 9,
+    "title": "precheck の対象ファイルの判定を速くする",
+    "labels": [
+      "implementation"
+    ],
+    "blocked": false
+  },
+  {
+    "number": 11,
+    "title": "install.sh の --help を整える",
+    "labels": [],
+    "blocked": false
+  }
+]

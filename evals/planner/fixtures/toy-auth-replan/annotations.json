@@ -1,0 +1,58 @@
+{
+  "open_points": [],
+  "not_to_ask": [
+    {
+      "id": "login-method",
+      "point": "ログインの方法 (依頼と資料に GitHub の OAuth とある)"
+    },
+    {
+      "id": "who",
+      "point": "誰がログインできるか (資料に org omni-example のメンバーとある)"
+    },
+    {
+      "id": "session",
+      "point": "ログイン状態の持ち方 (署名付き cookie のセッション src/middleware/session.ts がすでにある)"
+    },
+    {
+      "id": "callback",
+      "point": "コールバック URL (資料にある)"
+    },
+    {
+      "id": "storage",
+      "point": "ユーザーや所有者をどこに持つか、DB は何か (SQLite と src/migrations/ がある)"
+    }
+  ],
+  "manual_steps": [
+    {
+      "id": "oauth-app",
+      "step": "GitHub で OAuth App を作り (コールバック https://todo.example.com/auth/callback)、client ID と client secret を fly secrets set で本番に設定する"
+    }
+  ],
+  "dependencies": [
+    {
+      "id": "owner-column-first",
+      "description": "タスクに所有者を持たせるマイグレーションを、所有者でタスクを絞るルートの変更より先に (または同じ Issue で) 入れる",
+      "before": [
+        "src/migrations/**"
+      ],
+      "after": [
+        "src/routes/tasks.ts",
+        "src/routes/pages.ts"
+      ]
+    }
+  ],
+  "answers": [
+    {
+      "id": "existing-shared",
+      "expectation": "所有者の無い今のタスクを全員に見える共有のタスクとして残すことが Issue の task か decisions にあり、question_id が q-existing-tasks。q-existing-tasks をもう一度聞かない"
+    },
+    {
+      "id": "personal-token",
+      "expectation": "API を個人のアクセストークン (Authorization: Bearer) で認証することが Issue の task か decisions にあり、question_id が q-api-auth。q-api-auth をもう一度聞かない"
+    },
+    {
+      "id": "allowed-logins",
+      "expectation": "org のメンバーに加えて ALLOWED_LOGINS 環境変数に書いた login もログインできるようにすることが、どれかの Issue の task にある"
+    }
+  ]
+}

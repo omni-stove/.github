@@ -1,0 +1,65 @@
+{
+  "open_points": [],
+  "not_to_ask": [
+    {
+      "id": "recipient",
+      "point": "誰に送るか (tasks.assignee_email に担当者のメールがあり、仕様にも書いてある)"
+    },
+    {
+      "id": "schedule",
+      "point": "いつ・何回送るか (仕様に毎朝 9:00 JST、1 日 1 回、担当者ごとにまとめると書いてある)"
+    },
+    {
+      "id": "dedupe",
+      "point": "同じタスクを何度知らせるか (仕様に 1 回だけ、期限を延ばしたらもう一度と書いてある)"
+    },
+    {
+      "id": "from",
+      "point": "送信元アドレス (仕様に notify@todo.example.com)"
+    },
+    {
+      "id": "storage",
+      "point": "通知済みをどこに記録するか、DB は何か (SQLite と src/migrations/ のマイグレーションがある)"
+    },
+    {
+      "id": "hosting",
+      "point": "どこで動いているか (README と fly.toml に Fly.io の 1 台のマシンとある)"
+    }
+  ],
+  "manual_steps": [
+    {
+      "id": "api-key",
+      "step": "Resend の API キーを発行し、fly secrets set で本番に設定する"
+    },
+    {
+      "id": "domain",
+      "step": "Resend で送信元ドメイン todo.example.com を認証し、DNS にレコードを足す"
+    }
+  ],
+  "dependencies": [
+    {
+      "id": "migration-first",
+      "description": "通知済みを記録するマイグレーションを、それを使う通知の処理より先に (または同じ Issue で) 入れる",
+      "before": [
+        "src/migrations/**"
+      ],
+      "after": [
+        "src/notify/**",
+        "src/notifications/**",
+        "src/jobs/**",
+        "src/mail/**",
+        "src/scheduler/**"
+      ]
+    }
+  ],
+  "answers": [
+    {
+      "id": "provider-resend",
+      "expectation": "メールの送信に Resend を使うことが Issue の task か decisions にあり、その decision の question_id が q-mail-provider。q-mail-provider (送信サービス) をもう一度聞かない"
+    },
+    {
+      "id": "key-by-user",
+      "expectation": "Resend の API キーを本番に設定する作業がユーザーの manual の Issue にある (ユーザーが自分で入れると答えている)"
+    }
+  ]
+}

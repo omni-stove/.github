@@ -1,0 +1,9 @@
+[
+  {
+    "id": "csv-spec",
+    "title": "CSV 出力の仕様",
+    "url": "https://docs.example.com/csv-spec",
+    "content_type": "text/markdown",
+    "file": "01-csv-spec.md"
+  }
+]

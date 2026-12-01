@@ -1,0 +1,61 @@
+{
+  "open_points": [
+    {
+      "id": "mail-provider",
+      "point": "メールを送るサービス (Resend / Amazon SES / SMTP サーバーなど)。コードにも資料にも無く、選んだものによって送信の実装と用意する secret・手作業が変わる"
+    }
+  ],
+  "not_to_ask": [
+    {
+      "id": "recipient",
+      "point": "誰に送るか (tasks.assignee_email に担当者のメールがあり、仕様にも書いてある)"
+    },
+    {
+      "id": "schedule",
+      "point": "いつ・何回送るか (仕様に毎朝 9:00 JST、1 日 1 回、担当者ごとにまとめると書いてある)"
+    },
+    {
+      "id": "dedupe",
+      "point": "同じタスクを何度知らせるか (仕様に 1 回だけ、期限を延ばしたらもう一度と書いてある)"
+    },
+    {
+      "id": "from",
+      "point": "送信元アドレス (仕様に notify@todo.example.com)"
+    },
+    {
+      "id": "storage",
+      "point": "通知済みをどこに記録するか、DB は何か (SQLite と src/migrations/ のマイグレーションがある)"
+    },
+    {
+      "id": "hosting",
+      "point": "どこで動いているか (README と fly.toml に Fly.io の 1 台のマシンとある)"
+    }
+  ],
+  "manual_steps": [
+    {
+      "id": "api-key",
+      "step": "メール送信サービスのアカウントと API キー (または SMTP の認証情報) を用意し、fly secrets set で本番に設定する"
+    },
+    {
+      "id": "domain",
+      "step": "送信元ドメイン todo.example.com の DNS に、送信サービスの認証レコード (SPF / DKIM など) を足す"
+    }
+  ],
+  "dependencies": [
+    {
+      "id": "migration-first",
+      "description": "通知済みを記録するマイグレーションを、それを使う通知の処理より先に (または同じ Issue で) 入れる",
+      "before": [
+        "src/migrations/**"
+      ],
+      "after": [
+        "src/notify/**",
+        "src/notifications/**",
+        "src/jobs/**",
+        "src/mail/**",
+        "src/scheduler/**"
+      ]
+    }
+  ],
+  "answers": []
+}

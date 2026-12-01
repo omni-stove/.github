@@ -1,0 +1,305 @@
+name: Planner Eval
+
+# planner (planner.yml) の計画の質を evals/planner/fixtures/ の fixture で測る。手動実行だけで、PR ごとには回さない
+# (実 API を呼びコストがかかるため)。
+#
+# fixture ごとに planner.yml と同じ planner-context と agent-run で計画を立て、planner-report は呼ばない
+# (Issue へのコメント・起票・webhook をしない)。planner-context の gh と curl は fixture のファイルを返すスタブに
+# 差し替える (evals/planner/scripts/fake-gh.sh / fake-curl.sh)。依存関係は check-deps.sh が決定的に検査し、
+# 未決の点・manual 作業・回答の反映は注釈を rubric にして LLM judge が判定する。
+# 結果は表にして job summary に出し、計画・判定・採点を artifact planner-eval-results に置く。
+# fixture の作り方と採点の決め方は evals/planner/README.md。
+#
+# 計画と judge には、この run の ref の actions/ と schemas/ を使う。PR のブランチで回せば、変えた planner を測れる。
+# それらは対象 repo の checkout の中 (.planner-eval/) に置く必要があるため (uses: のローカルパス)、
+# エージェントからは settings の deny で読めなくする。注釈を含む evals/ は checkout の外 (RUNNER_TEMP) にだけ置く。
+
+on:
+  workflow_dispatch:
+    inputs:
+      fixtures:
+        description: 回す fixture 名 (カンマ区切り)。空なら全部
+        type: string
+        default: ""
+      provider:
+        description: planner の provider (claude | codex)
+        type: choice
+        options: [claude, codex]
+        default: claude
+      tier:
+        description: planner のモデルの tier (max | high | medium | low)
+        type: choice
+        options: [max, high, medium, low]
+        default: high
+      model:
+        description: planner のモデルを直接指定する (空なら tier から解決する)
+        type: string
+        default: ""
+      effort:
+        description: planner の推論 effort (low | medium | high | xhigh | max)。空なら provider の既定値
+        type: string
+        default: ""
+      judge-model:
+        description: LLM judge のモデル (Claude)
+        type: string
+        default: claude-sonnet-5-5
+      max-parallel:
+        description: 同時に回す fixture の数
+        type: number
+        default: 4
+
+permissions:
+  contents: read
+
+jobs:
+  list:
+    name: List fixtures
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      fixtures: ${{ steps.list.outputs.fixtures }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+          sparse-checkout: evals/planner/fixtures
+
+      - name: List fixtures
+        id: list
+        env:
+          FIXTURES: ${{ inputs.fixtures }}
+        run: |
+          all="$(find evals/planner/fixtures -mindepth 2 -maxdepth 2 -name fixture.json | awk -F/ '{print $(NF-1)}' | sort)"
+          if [ -n "$FIXTURES" ]; then
+            wanted="$(tr ',' '\n' <<<"$FIXTURES" | tr -d ' \t' | sed '/^$/d')"
+            missing="$(grep -vxF -f <(printf '%s\n' "$all") <<<"$wanted" || true)"
+            [ -z "$missing" ] || { echo "::error::fixture が無い: $(paste -sd ' ' - <<<"$missing")"; exit 1; }
+          else
+            wanted="$all"
+          fi
+          echo "fixtures=$(jq -Rnc '[inputs]' <<<"$wanted")" >> "$GITHUB_OUTPUT"
+
+  plan:
+    name: ${{ matrix.fixture }}
+    needs: list
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      max-parallel: ${{ inputs.max-parallel }}
+      matrix:
+        fixture: ${{ fromJSON(needs.list.outputs.fixtures) }}
+    permissions:
+      contents: read
+    env:
+      HAS_AGENT_APP: ${{ secrets.AGENT_GH_APP_ID != '' && secrets.AGENT_GH_APP_PRIVATE_KEY != '' }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          path: _eval
+          persist-credentials: false
+
+      - name: Read fixture
+        id: fixture
+        env:
+          FIXTURE: ${{ matrix.fixture }}
+        run: |
+          mv _eval "$RUNNER_TEMP/eval"
+          kit="$RUNNER_TEMP/eval"
+          dir="$kit/evals/planner/fixtures/$FIXTURE"
+          mkdir -p "$RUNNER_TEMP/out"
+          {
+            echo "EVAL_KIT=$kit"
+            echo "FIXTURE_DIR=$dir"
+            echo "OUT_DIR=$RUNNER_TEMP/out"
+          } >> "$GITHUB_ENV"
+          delimiter="EVAL_$(openssl rand -hex 16)"
+          {
+            echo "repository=$(jq -r '.repo.repository // ""' "$dir/fixture.json")"
+            echo "ref=$(jq -r '.repo.ref // ""' "$dir/fixture.json")"
+            echo "local=$(jq -r '.repo.local // ""' "$dir/fixture.json")"
+            echo "issue-number=$(jq -r .number "$dir/issue.json")"
+            echo "has-references=$(jq -r 'length > 0' "$dir/references.json")"
+            printf 'instructions<<%s\n%s\n%s\n' "$delimiter" "$(jq -r '.instructions // ""' "$dir/fixture.json")" "$delimiter"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Generate agent App token
+        id: app
+        if: steps.fixture.outputs.repository != '' && env.HAS_AGENT_APP == 'true'
+        uses: omni-stove/.github/actions/github-app-token@main
+        with:
+          app-id: ${{ secrets.AGENT_GH_APP_ID }}
+          private-key: ${{ secrets.AGENT_GH_APP_PRIVATE_KEY }}
+
+      - name: Check out the fixture's repository
+        if: steps.fixture.outputs.repository != ''
+        uses: actions/checkout@v6
+        with:
+          repository: ${{ steps.fixture.outputs.repository }}
+          ref: ${{ steps.fixture.outputs.ref }}
+          token: ${{ steps.app.outputs.token || github.token }}
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Lay out the fixture's local repository
+        if: steps.fixture.outputs.local != ''
+        env:
+          LOCAL: ${{ steps.fixture.outputs.local }}
+        run: |
+          cp -R "$EVAL_KIT/evals/planner/repos/$LOCAL/." .
+          git init -q
+          git add -A
+          git -c user.name=planner-eval -c user.email=planner-eval@users.noreply.github.com commit -qm fixture
+
+      - name: Place the actions under test
+        run: |
+          mkdir -p .planner-eval
+          cp -R "$EVAL_KIT/actions" "$EVAL_KIT/schemas" .planner-eval/
+          echo '/.planner-eval/' >> .git/info/exclude
+
+      - name: Collect inputs
+        id: context
+        uses: ./.planner-eval/actions/planner-context
+        env:
+          GH_CMD: ${{ env.EVAL_KIT }}/evals/planner/scripts/fake-gh.sh
+          CURL_CMD: ${{ env.EVAL_KIT }}/evals/planner/scripts/fake-curl.sh
+          AGENT_API_TOKEN: fixture
+        with:
+          issue-number: ${{ steps.fixture.outputs.issue-number }}
+          agent-api-url: ${{ steps.fixture.outputs.has-references == 'true' && 'https://fixture.invalid/api' || '' }}
+          github-token: ${{ github.token }}
+
+      - name: Deny reads of the actions under test
+        id: deny
+        env:
+          SETTINGS: ${{ steps.context.outputs.settings }}
+        run: |
+          echo "settings=$(jq -c --arg dir "$(pwd -P)/.planner-eval" '.permissions.deny += ["Read(/\($dir)/**)"]' <<<"$SETTINGS")" >> "$GITHUB_OUTPUT"
+
+      - name: Run planner
+        id: agent
+        continue-on-error: true
+        uses: ./.planner-eval/actions/agent-run
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+        with:
+          github-token: ${{ github.token }}
+          provider: ${{ inputs.provider }}
+          tier: ${{ inputs.tier }}
+          model: ${{ inputs.model }}
+          effort: ${{ inputs.effort }}
+          allowed-tools: "Read,Glob,Grep"
+          disallowed-tools: "Bash,Edit,Write,NotebookEdit,WebFetch,WebSearch,Task,Agent,TodoWrite,Skill"
+          permission-profile: read-only
+          settings: ${{ steps.deny.outputs.settings }}
+          system-prompt: "Always output in Japanese."
+          json-schema: ${{ steps.context.outputs.schema }}
+          prompt: |
+            ${{ steps.context.outputs.prompt }}
+
+            ${{ steps.fixture.outputs.instructions }}
+
+      - name: Save the plan
+        if: ${{ !cancelled() }}
+        env:
+          OUTCOME: ${{ steps.agent.outcome }}
+          STRUCTURED: ${{ steps.agent.outputs.structured-output }}
+          USAGE: ${{ steps.agent.outputs.usage }}
+        run: |
+          echo "$OUTCOME" > "$OUT_DIR/plan-outcome"
+          [ -z "$STRUCTURED" ] || printf '%s\n' "$STRUCTURED" > "$OUT_DIR/plan.json"
+          [ -z "$USAGE" ] || printf '%s\n' "$USAGE" > "$OUT_DIR/plan-usage.json"
+
+      - name: Build the judge prompt
+        id: judge-input
+        if: steps.agent.outcome == 'success'
+        run: |
+          delimiter="EVAL_$(openssl rand -hex 16)"
+          {
+            printf 'prompt<<%s\n' "$delimiter"
+            bash "$EVAL_KIT/evals/planner/scripts/judge-prompt.sh" "$FIXTURE_DIR" "$OUT_DIR/plan.json"
+            printf '%s\n' "$delimiter"
+            echo "schema=$(jq -c . "$EVAL_KIT/evals/planner/judge.schema.json")"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Judge
+        id: judge
+        if: steps.judge-input.outcome == 'success'
+        continue-on-error: true
+        uses: ./.planner-eval/actions/agent-run
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+        with:
+          github-token: ${{ github.token }}
+          provider: claude
+          model: ${{ inputs.judge-model }}
+          allowed-tools: "Read"
+          disallowed-tools: "Bash,Edit,Write,NotebookEdit,Glob,Grep,WebFetch,WebSearch,Task,Agent,TodoWrite,Skill"
+          permission-profile: read-only
+          settings: ${{ steps.deny.outputs.settings }}
+          json-schema: ${{ steps.judge-input.outputs.schema }}
+          prompt: ${{ steps.judge-input.outputs.prompt }}
+
+      - name: Score
+        if: ${{ !cancelled() }}
+        env:
+          FIXTURE: ${{ matrix.fixture }}
+          OUTCOME: ${{ steps.judge.outcome }}
+          STRUCTURED: ${{ steps.judge.outputs.structured-output }}
+          USAGE: ${{ steps.judge.outputs.usage }}
+        run: |
+          [ -z "$OUTCOME" ] || echo "$OUTCOME" > "$OUT_DIR/judge-outcome"
+          [ -z "$STRUCTURED" ] || printf '%s\n' "$STRUCTURED" > "$OUT_DIR/judge.json"
+          [ -z "$USAGE" ] || printf '%s\n' "$USAGE" > "$OUT_DIR/judge-usage.json"
+          mkdir -p "$RUNNER_TEMP/upload/$FIXTURE"
+          bash "$EVAL_KIT/evals/planner/scripts/score.sh" "$FIXTURE_DIR" "$OUT_DIR" > "$OUT_DIR/result.json"
+          cp "$OUT_DIR"/*.json "$RUNNER_TEMP/upload/$FIXTURE/"
+          jq . "$OUT_DIR/result.json"
+
+      # 実行 JSONL は秘密を含み得るので上げない (このリポジトリは public で、artifact は誰でも落とせる)。
+      - name: Upload
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: planner-eval-${{ matrix.fixture }}
+          path: ${{ runner.temp }}/upload
+          retention-days: 30
+
+  report:
+    name: Report
+    needs: [list, plan]
+    if: ${{ !cancelled() && needs.list.result == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+          sparse-checkout: evals/planner/scripts
+
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: planner-eval-*
+          path: ${{ runner.temp }}/results
+          merge-multiple: true
+
+      - name: Summarize
+        env:
+          PLANNER_MODEL: ${{ inputs.model || format('{0} / {1}', inputs.provider, inputs.tier) }}
+          JUDGE_MODEL: ${{ inputs.judge-model }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/scores"
+          for result in "$RUNNER_TEMP"/results/*/result.json; do
+            [ -e "$result" ] || continue
+            cp "$result" "$RUNNER_TEMP/scores/$(basename "$(dirname "$result")").json"
+          done
+          bash evals/planner/scripts/summary.sh "$RUNNER_TEMP/scores" "$PLANNER_MODEL" "$JUDGE_MODEL" >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: planner-eval-results
+          path: ${{ runner.temp }}/results
+          retention-days: 30
