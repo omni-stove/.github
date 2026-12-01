@@ -1,0 +1,47 @@
+name: Record Verification
+description: |
+  CI Gate (ci-gate.yml) が作り直しの差分を積む前に、この run の lint / test がその差分を積んだ後と同じ tree を
+  検証したかを確かめる。そうなら積む patch を 1 つに絞り、検証の記録 (tree と各ジョブの結果) を artifact
+  "ci-verified" に上げる。積んだコミットの run は precheck.yml (actions/inherit-verification) がこの記録を見つけ、
+  lint / test を走らせずに結果を引き継ぐ。
+  作業ツリーはこの run の github.sha を checkout しておく。PR のコードは実行しない (git だけ)。
+  条件とテストは record-verification.sh / record-verification.bats を参照。
+
+inputs:
+  patch-dir:
+    description: download-artifact が regen-* を落としたディレクトリ
+    required: true
+  results:
+    description: 呼び出し側の toJSON(needs)
+    required: true
+
+outputs:
+  inherit:
+    description: 記録を上げたら 'true'
+    value: ${{ steps.record.outputs.inherit }}
+  patch-dir:
+    description: 積む patch のディレクトリ。actions/apply-regen の patch-dir に渡す
+    value: ${{ steps.record.outputs.patch-dir }}
+
+runs:
+  using: composite
+  steps:
+    - name: Check the verified tree
+      id: record
+      shell: bash
+      env:
+        PATCH_DIR: ${{ inputs.patch-dir }}
+        RESULTS: ${{ inputs.results }}
+        OUT_DIR: ${{ runner.temp }}/ci-verified
+        RUN_ID: ${{ github.run_id }}
+      run: bash "$GITHUB_ACTION_PATH/record-verification.sh"
+
+    - name: Upload the record
+      if: steps.record.outputs.inherit == 'true'
+      uses: actions/upload-artifact@v4
+      with:
+        name: ci-verified
+        path: ${{ runner.temp }}/ci-verified/record/record.json
+        overwrite: true
+        retention-days: 7
+        if-no-files-found: error

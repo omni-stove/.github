@@ -21,6 +21,9 @@ name: CI Gate
 #   - その場で push していない patch は PR の head に 1 コミットで積んで push する (actions/apply-regen)。push は
 #     agent App のトークンで行い、次の run がそのコミットを検証する。App が無い、fork の PR、pull_request 以外の
 #     イベント (既定ブランチへの push) では push せず、落とすだけで手元での作り直しに委ねる。
+#   - lint / test のどのジョブも、積んだ後と同じ tree を検証していれば (actions/record-verification)、積む前に検証の
+#     記録を上げる。積んだコミットの run は precheck.yml がその記録を見つけて lint / test を飛ばし、ここで引き継いだ
+#     結果を使って判定・自動修正・マージをする。自動修正はその失敗ログを記録を上げた run から読む。
 
 on:
   workflow_call:
@@ -141,6 +144,7 @@ jobs:
       trigger: ${{ steps.decide-fix.outputs.trigger }}
       fix-review-comments: ${{ steps.decide-fix.outputs.fix-review-comments }}
       should-merge: ${{ steps.decide-merge.outputs.should-merge }}
+      log-run-id: ${{ steps.inherited.outputs.run-id || github.run_id }}
     steps:
       - name: Download regenerated patches
         uses: actions/download-artifact@v4
@@ -178,6 +182,27 @@ jobs:
           echo "only=${only}" >> "$GITHUB_OUTPUT"
           echo "conflict-resolution-only: ${only}"
 
+      # 引き継いだ結果は、名前を inherited:<ジョブ ID> にして今の run のジョブの結果に足す。
+      - name: Read the inherited verification
+        id: inherited
+        env:
+          RESULTS: ${{ inputs.results }}
+        run: |
+          set -euo pipefail
+          pre=$(jq -c '[.[] | select((.outputs // {}) | has("proceed")) | .outputs][0] // {}' <<<"$RESULTS")
+          if [ "$(jq -r '.inherited // ""' <<<"$pre")" != true ]; then
+            echo "inherited=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          results=$(jq -c '.["inherited-results"] | fromjson' <<<"$pre")
+          {
+            echo "inherited=true"
+            echo "run-id=$(jq -r '.["inherited-run-id"]' <<<"$pre")"
+            echo "list=$(jq -r '[.[]] | join(" ")' <<<"$results")"
+            echo "results=$(jq -c --argjson inh "$results" '. + ($inh | with_entries({key: ("inherited:" + .key), value: {result: .value}}))' <<<"$RESULTS")"
+          } >> "$GITHUB_OUTPUT"
+          echo "inherited from run $(jq -r '.["inherited-run-id"]' <<<"$pre"): ${results}"
+
       # 作り直しの patch がある run は作り直す前のコミットを検証したので、提出も自動修正もマージもしない。
       - name: Collect job results
         id: results
@@ -185,11 +210,13 @@ jobs:
         continue-on-error: true
         env:
           RESULTS: ${{ inputs.results }}
+          INHERITED: ${{ steps.inherited.outputs.list }}
         run: |
           set -euo pipefail
           # precheck.yml (outputs に proceed を持つ) と ci.yml (review-result を持つ) の呼び出しは lint / test ではないので外す。
           # 含めるとレビューが落ちただけの run を lint / test の失敗として自動修正してしまう。
           list=$(jq -r '[.[] | select((.outputs // {}) | has("proceed") or has("review-result") | not) | .result // empty] | join(" ")' <<<"$RESULTS")
+          list=$(echo "${list} ${INHERITED}" | xargs)
           echo "list=${list}" >> "$GITHUB_OUTPUT"
           echo "job results: ${list}"
 
@@ -267,6 +294,7 @@ jobs:
       # push-agent-fix がそれを 1 コミットにして、最新の base をマージした最新の head に積み直す
       # (base のマージがコンフリクトしたら base 無しの最新の head に積む)。
       - name: Checkout for the regeneration
+        id: regen-checkout
         if: steps.regen-token.outcome == 'success'
         continue-on-error: true
         uses: actions/checkout@v6
@@ -274,13 +302,23 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
+      # push の前に記録を上げる。push が起こした次の run が、この run の残りを取り消すため。
+      - name: Record the verified tree
+        id: record
+        if: steps.regen-checkout.outcome == 'success'
+        continue-on-error: true
+        uses: omni-stove/.github/actions/record-verification@main
+        with:
+          patch-dir: ${{ runner.temp }}/regen
+          results: ${{ inputs.results }}
+
       - name: Push the regeneration
         id: regen-push
-        if: steps.regen-token.outcome == 'success'
+        if: steps.regen-checkout.outcome == 'success'
         continue-on-error: true
         uses: omni-stove/.github/actions/apply-regen@main
         with:
-          patch-dir: ${{ runner.temp }}/regen
+          patch-dir: ${{ steps.record.outputs.patch-dir || format('{0}/regen', runner.temp) }}
           ref: ${{ github.event.pull_request.head.ref }}
           pr-number: ${{ github.event.pull_request.number }}
           head-sha: ${{ github.event.pull_request.head.sha }}
@@ -291,7 +329,7 @@ jobs:
       - name: Gate on job results
         uses: omni-stove/.github/actions/ci-gate@main
         with:
-          results: ${{ inputs.results }}
+          results: ${{ steps.inherited.outputs.results || inputs.results }}
 
       # 必須チェックの成否はジョブの結果とここで決まるよう最後に置く。push した run は、ここで落ちるか、push が
       # 起こした次の run に取り消される。
@@ -301,6 +339,7 @@ jobs:
           JOBS: ${{ steps.regen.outputs.jobs }}
           PUSHED: ${{ steps.regen.outputs.pushed }}
           RESULT: ${{ steps.regen-push.outputs.result }}
+          INHERIT: ${{ steps.record.outputs.inherit }}
         run: |
           if [ -n "$PUSHED" ]; then
             echo "::error::${PUSHED} で lockfile / 生成物を作り直し、その差分をジョブの中で PR に push した。次の run がそのコミットを検証する。"
@@ -308,7 +347,11 @@ jobs:
           if [ -z "$JOBS" ]; then
             :
           elif [ "$RESULT" = pushed ]; then
-            echo "::error::${JOBS} で lockfile / 生成物を作り直し、その差分を PR に push した。次の run がそのコミットを検証する。"
+            if [ "$INHERIT" = true ]; then
+              echo "::error::${JOBS} の仕上げの差分を PR に push した。この run の lint / test はそのコミットと同じ tree を検証したので、次の run が結果を引き継いで判定する。"
+            else
+              echo "::error::${JOBS} の仕上げの差分を PR に push した。次の run がそのコミットを検証する。"
+            fi
           else
             echo "::error::${JOBS} で lockfile / 生成物を作り直すと差分が出た (push の結果: ${RESULT:-push していない})。手元で作り直してコミットする。"
           fi
@@ -326,7 +369,7 @@ jobs:
       ref: ${{ github.event.pull_request.head.ref }}
       trigger: ${{ needs.ci-gate.outputs.trigger }}
       fix-review-comments: ${{ needs.ci-gate.outputs.fix-review-comments }}
-      workflow-run-id: ${{ github.run_id }}
+      workflow-run-id: ${{ needs.ci-gate.outputs.log-run-id }}
       provider: ${{ inputs.fix-provider }}
       tier: ${{ inputs.fix-tier }}
       model: ${{ inputs.fix-model }}

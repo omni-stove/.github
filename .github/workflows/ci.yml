@@ -2,15 +2,18 @@ name: CI
 
 # Code Review を担う reusable workflow。CI の組み立ては呼び出し側が行う:
 #
-#   precheck.yml   前処理 (緊急避難口とコンフリクト判定)。lint / test などは outputs.proceed、Code Review は
-#                  outputs.review が 'true' のときだけ走らせる (コンフリクトを解消しただけの push ではレビューを飛ばす)
+#   precheck.yml   前処理 (緊急避難口・コンフリクト判定・検証済み tree の引き継ぎ)。lint / test などは outputs.proceed、
+#                  Code Review は outputs.review が 'true' のときだけ走らせる (コンフリクトを解消しただけの push では
+#                  レビューを飛ばし、前の run が同じ tree を検証済みなら lint / test を飛ばす)
 #   ci.yml (これ)  Code Review。指摘をインラインコメントにする
 #   自前のジョブ   lint / test / build。reusable workflow はジョブを入力として受け取れないため呼び出し側に書く。
-#                  エージェントは依存を持たないので、ツールチェーンが要る仕上げ (lockfile・生成物の作り直しと
-#                  整形) は依存を入れたジョブがまとめて行い、直後に actions/regen-diff を呼ぶ。agent App を渡すと
-#                  その場で PR に push し、渡さないと差分を CI Gate に渡す
-#   ci-gate.yml    全ジョブの結果を単一の必須チェック "CI Gate" に集約し、approve / request-changes と自動修正を行う
+#                  エージェントは依存を持たないので、ツールチェーンが要る仕上げ (lockfile・生成物の作り直しと整形)
+#                  は依存を入れたジョブが行う。lint / test のどのジョブも依存を入れた直後に同じ仕上げを掛けて
+#                  actions/regen-diff を呼び、それから検査する
+#   ci-gate.yml    全ジョブの結果を単一の必須チェック "CI Gate" に集約し、approve / request-changes と自動修正を行う。
+#                  仕上げの差分は全ジョブが終わってから PR に積む
 #
+#   permissions: { contents: read, actions: read }   # actions: read は検証済み tree の引き継ぎと自動修正のログ
 #   jobs:
 #     precheck:
 #       uses: omni-stove/.github/.github/workflows/precheck.yml@main
@@ -20,24 +23,22 @@ name: CI
 #       uses: omni-stove/.github/.github/workflows/ci.yml@main
 #       with: { run-review: true }
 #       secrets: inherit
-#     lint:
+#     lint:                           # test も同じ形にし、最後のステップだけ test にする
 #       needs: precheck
 #       if: needs.precheck.outputs.proceed == 'true'
 #       steps:
 #         - uses: actions/checkout@v6
-#         - ...                       # 作り直しのコマンド (pnpm install --no-frozen-lockfile など)
-#         - ...                       # 整形 (pnpm biome check --write など。意味の変わる修正は含めない)
+#         - ...                       # 依存を入れる (pnpm install --no-frozen-lockfile など。frozen にしない)
+#         - ...                       # 仕上げ (生成と整形。pnpm biome check --write など。意味の変わる修正は含めない)
 #         - uses: omni-stove/.github/actions/regen-diff@main
-#           if: "!cancelled()"        # 整形が直せない違反で落ちても、直せた分は push する
+#           if: "!cancelled()"        # 整形が直せない違反で落ちても、直せた分は積む
 #           with:
 #             pathspec: |
 #               pnpm-lock.yaml
 #               src
-#             app-id: ${{ secrets.AGENT_GH_APP_ID }}
-#             app-private-key: ${{ secrets.AGENT_GH_APP_PRIVATE_KEY }}
 #         - ...                       # 自動修正の無いルールの検査と typecheck
 #     ci:
-#       needs: [precheck, checks, lint]
+#       needs: [precheck, checks, lint, test]
 #       if: always()
 #       uses: omni-stove/.github/.github/workflows/ci-gate.yml@main
 #       with:
@@ -47,9 +48,14 @@ name: CI
 #         review-result: ${{ needs.checks.outputs.review-result }}
 #       secrets: inherit
 #
-# 仕上げをジョブごとに分けて regen-diff しないのは、ジョブの数だけ push と run が起き、整形の pathspec がソース全体に
-# 及んで他のジョブの pathspec と重なりやすいため。1 つのジョブで 1 つの patch にすれば、次の run は仕上げを全部含む
-# 1 つのコミットを検証する。
+# 仕上げの差分が出た run の流れ:
+#   1. lint / test の各ジョブは仕上げた作業ツリーを検査し、regen-diff はその tree を残す。CI Gate は全ジョブが同じ tree
+#      を残していれば検証の記録を上げ、差分を 1 コミットで積んで push し、この run を落とす
+#   2. 積んだコミットの run では precheck が記録を見つけ、lint / test を飛ばす。CI Gate は記録の結果で判定し、
+#      落ちていれば記録を上げた run のログで自動修正する
+# 依存を入れるのは 1 の各ジョブの 1 回だけになる。ジョブの中で push しない (regen-diff に app-id を渡さない) のは、
+# push が起こした次の run が、まだ走っている他のジョブを取り消して結果が残らないため。どれかのジョブが仕上げを
+# 掛けていない、tree がジョブごとに違う (依存の解決が途中で変わったなど) ときは引き継がず、2 で普通に検証する。
 #
 # 前処理をこの workflow に含めないのは、呼び出し側の needs が呼んだ workflow の全ジョブの完了を待つため。
 # 含めると lint / test が Code Review の終わりまで始まらず、Code Review が落ちると lint / test が走らない。

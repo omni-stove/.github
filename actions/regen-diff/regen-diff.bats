@@ -75,3 +75,29 @@ teardown() {
   [ "$status" -eq 1 ]
   [[ "$output" == *"pathspec が空"* ]]
 }
+
+@test "writes the tree of HEAD plus the patch when nothing outside the pathspec changed" {
+  printf 'lock: 2\n' > pnpm-lock.yaml
+  printf 'formatted\n' > src/a.ts
+  TREE_OUT="${ROOT}/out/tree" PATHSPEC=$'pnpm-lock.yaml\nsrc' run bash "$SCRIPT"
+  [ "$status" -eq 0 ]
+  git add -A
+  [ "$(cat "${ROOT}/out/tree")" = "$(git write-tree)" ]
+}
+
+@test "writes the tree of HEAD when nothing changed" {
+  TREE_OUT="${ROOT}/out/tree" PATHSPEC='pnpm-lock.yaml' run bash "$SCRIPT"
+  [ "$status" -eq 0 ]
+  [ "$(cat "${ROOT}/out/tree")" = "$(git rev-parse 'HEAD^{tree}')" ]
+}
+
+@test "writes no tree when files outside the pathspec changed" {
+  printf 'lock: 2\n' > pnpm-lock.yaml
+  printf 'edited\n' > src/a.ts
+  mkdir -p "${ROOT}/out" && printf 'old\n' > "${ROOT}/out/tree"
+  TREE_OUT="${ROOT}/out/tree" PATHSPEC='pnpm-lock.yaml' run bash "$SCRIPT"
+  [ "$status" -eq 0 ]
+  [ ! -e "${ROOT}/out/tree" ]
+  [[ "$output" == *"src/a.ts"* ]]
+  grep -qx 'changed=true' "$GITHUB_OUTPUT"
+}

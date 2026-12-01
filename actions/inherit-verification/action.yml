@@ -1,0 +1,47 @@
+name: Inherit Verification
+description: |
+  この run が検証するコミットと同じ tree を前の run が検証済みなら、その lint / test の結果を返す。precheck.yml が
+  呼び、引き継いだ run では lint / test を走らせず、CI Gate (ci-gate.yml) が引き継いだ結果で判定する。
+  記録は CI Gate が作り直しの差分を積む前に上げる (actions/record-verification)。tree が同じなら中身も同じなので、
+  前の run の結果はこのコミットの結果でもある。
+  artifact を読むので、呼び出し側の permissions に actions: read と contents: read が要る。
+  探し方とテストは inherit-verification.sh / inherit-verification.bats を参照。
+
+inputs:
+  sha:
+    description: この run が検証するコミット
+    required: false
+    default: ${{ github.sha }}
+  head-ref:
+    description: PR の head ブランチ名
+    required: false
+    default: ${{ github.head_ref }}
+  github-token:
+    description: API を呼ぶトークン
+    required: false
+    default: ${{ github.token }}
+
+outputs:
+  inherited:
+    description: 引き継いだら 'true'
+    value: ${{ steps.lookup.outputs.inherited }}
+  results:
+    description: 引き継いだ lint / test の結果 (ジョブ ID から result への JSON オブジェクト)
+    value: ${{ steps.lookup.outputs.results }}
+  run-id:
+    description: 記録を上げた run の ID
+    value: ${{ steps.lookup.outputs.run-id }}
+
+runs:
+  using: composite
+  steps:
+    - name: Look up a verified tree
+      id: lookup
+      shell: bash
+      env:
+        GH_TOKEN: ${{ inputs.github-token }}
+        REPO: ${{ github.repository }}
+        RUN_ID: ${{ github.run_id }}
+        SHA: ${{ inputs.sha }}
+        HEAD_REF: ${{ inputs.head-ref }}
+      run: bash "$GITHUB_ACTION_PATH/inherit-verification.sh"

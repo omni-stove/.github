@@ -36,7 +36,15 @@ case "$subject" in
   "$COMMIT_PREFIX"*) finish loop "::error::head (${HEAD_SHA}) is already a regeneration commit, yet regenerating changed files again; the generator is not deterministic." ;;
 esac
 
+# 同じ仕上げを掛けたジョブの patch は中身が同じになるので、2 つ目からは当てない (当てると衝突する)。
+applied=" "
 while IFS= read -r patch; do
+  sum="$(cksum < "$patch" | tr -d ' ')"
+  if [[ "$applied" == *" ${sum} "* ]]; then
+    echo "skipping ${patch#"$PATCH_DIR"/} (same as an applied patch)"
+    continue
+  fi
+  applied="${applied}${sum} "
   echo "applying ${patch#"$PATCH_DIR"/}"
   if ! "${GIT_CMD}" apply --binary "$patch"; then
     finish conflict "::error::${patch#"$PATCH_DIR"/} does not apply; check that the pathspecs of regen-diff do not overlap across jobs."
