@@ -105,7 +105,6 @@ on:
       AGENT_GH_APP_PRIVATE_KEY:
         required: false
 
-# 同じブランチへの fix の push を直列化する。
 concurrency:
   group: agent-fix-${{ inputs.ref }}
   cancel-in-progress: false

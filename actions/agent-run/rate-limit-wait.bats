@@ -25,7 +25,6 @@ stub_rate_limit() {
   export GH_CMD="$DIR/gh"
 }
 
-# 残量があればレート制限ではないとして再実行しない
 @test "does not retry when the rate limit is not exhausted" {
   stub_rate_limit "4000 1500 3000 1500"
   run bash "$SCRIPT"
@@ -35,7 +34,6 @@ stub_rate_limit() {
   [ ! -f "$SLEPT_FILE" ]
 }
 
-# core が枯渇し上限内に解除されるなら解除まで待って再実行する
 @test "waits for the core reset and retries when it comes within the limit" {
   stub_rate_limit "0 1300 3000 1500"
   run bash "$SCRIPT"
@@ -46,7 +44,6 @@ stub_rate_limit() {
   [ "$(cat "$SLEPT_FILE")" = "310" ]
 }
 
-# core と graphql が両方枯渇していれば遅い方の解除まで待つ
 @test "waits for the later reset when both core and graphql are exhausted" {
   stub_rate_limit "0 1300 5 1600"
   run bash "$SCRIPT"
@@ -55,7 +52,6 @@ stub_rate_limit() {
   [ "$(cat "$SLEPT_FILE")" = "610" ]
 }
 
-# 解除が上限より先なら待たずに再実行しない
 @test "does not wait or retry when the reset is beyond the limit" {
   stub_rate_limit "0 5000 3000 1500"
   run bash "$SCRIPT"
@@ -66,7 +62,6 @@ stub_rate_limit() {
   [ ! -f "$SLEPT_FILE" ]
 }
 
-# 残量を取得できなければ判定せず再実行しない
 @test "does not retry when the rate limit cannot be fetched" {
   printf '#!/usr/bin/env bash\nexit 1\n' > "$DIR/gh"
   chmod +x "$DIR/gh"
@@ -77,7 +72,6 @@ stub_rate_limit() {
   grep -qx 'retry=false' "$GITHUB_OUTPUT"
 }
 
-# 待ち時間の上限が 0 なら再実行しない
 @test "does not retry when retry is disabled" {
   stub_rate_limit "0 900 3000 1500"
   MAX_WAIT_SECONDS=0 run bash "$SCRIPT"

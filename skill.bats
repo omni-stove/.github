@@ -104,8 +104,8 @@ teardown() {
   GH_AUTH=1 run bash "$SCRIPT" --from "$BATS_TEST_DIRNAME"
   [ "$status" -eq 0 ]
   [[ "$output" == *$'\nrepo\tgh で見えない'* ]]
-  [[ "$output" != *"secrets-missing"* ]]
-  [[ "$output" != *"label-create"* ]]
+  [[ "$output" != *$'\nsecrets-missing\t'* ]]
+  [[ "$output" != *$'\nlabel-create\t'* ]]
   [[ "$output" == *"curl -fsSL https://raw.githubusercontent.com/omni-stove/.github/main/install.sh | bash -s -- --ref main --review --ruleset"* ]]
 }
 
@@ -119,7 +119,7 @@ teardown() {
   [[ "$output" == *$'\naction\tomni-stove/.github/actions/decide-fix@main\n'* ]]
   [[ "$output" == *$'\n  outputs: should-fix trigger fix-review-comments\n'* ]]
   [[ "$output" == *$'\nworkflow\tomni-stove/.github/.github/workflows/ci.yml@main\n  Code Review を担う'* ]]
-  [[ "$output" == *$'\nworkflow\tomni-stove/.github/.github/workflows/auto-merge.yml@main\n  Auto Merge\n'* ]]
+  [[ "$output" == *$'\nworkflow\tomni-stove/.github/.github/workflows/auto-merge.yml@main\n  廃止予定。'* ]]
   [[ "$output" == *$'\n  secrets: CLOUDFLARE_API_TOKEN\n'* ]]
   [[ "$output" != *"description:"* ]]
   [[ "$output" == *$'\n==> next\n'* ]]

@@ -116,7 +116,6 @@ is_safe_claude_readonly_bash_rule() {
   is_safe_read_command "$pattern" "$workspace"
 }
 
-# ── 入力の検証 ────────────────────────────────────────────────────────────
 PROVIDER="${PROVIDER:-}"
 case "$PROVIDER" in
   claude | codex) ;;
@@ -140,7 +139,6 @@ if [ "$PROVIDER" = claude ] && [ -n "${EXTRA_CODEX_ARGS:-}" ]; then
   warn 'extra-codex-args is provider-specific and was not applied to Claude'
 fi
 
-# ── settings (permissions.allow / deny) ──────────────────────────────────
 settings='{}'
 if [ -n "${SETTINGS:-}" ]; then
   jq -e . >/dev/null 2>&1 <<<"$SETTINGS" || fail 'settings must be valid JSON'
@@ -163,7 +161,6 @@ if [ "$PROVIDER" = codex ]; then
   [ -z "$unsupported" ] || fail "settings.permissions keys cannot be translated to Codex: ${unsupported}"
 fi
 
-# ── allowed / denied の統合 ─────────────────────────────────────────────
 ALLOWED="$({ split_rules "${ALLOWED_TOOLS:-}"; jq -r '.allow[]?' <<<"$permissions"; } | unique_lines)"
 DENIED="$({ split_rules "${DISALLOWED_TOOLS:-}"; jq -r '.deny[]?' <<<"$permissions"; } | unique_lines)"
 ALLOWED_BASES="$(bases_of "$ALLOWED")"
@@ -175,7 +172,6 @@ for tool in Edit Write NotebookEdit; do
   if has_line "$ALLOWED_BASES" "$tool"; then has_write_tool=true; fi
 done
 
-# ── permission profile ───────────────────────────────────────────────────
 profile="${PERMISSION_PROFILE:-}"
 if [ -z "$profile" ]; then
   if $has_write_tool; then profile="workspace-write"; else profile="read-only"; fi
@@ -202,7 +198,6 @@ if [ "$PROVIDER" = claude ] && [ "$profile" = read-only ]; then
   done <<<"$ALLOWED"
 fi
 
-# ── 実行ディレクトリと schema / system prompt ───────────────────────────
 run_directory="$(mktemp -d "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/agent-run.XXXXXX")"
 schema_file=""
 if [ -n "${JSON_SCHEMA:-}" ]; then
@@ -217,7 +212,6 @@ if [ -n "${SYSTEM_PROMPT:-}" ]; then
   printf '%s' "$SYSTEM_PROMPT" > "$system_prompt_file"
 fi
 
-# ── Codex: tool-policy hook と config.toml ─────────────────────────────
 codex_denied="$DENIED"
 if [ "$profile" = read-only ]; then
   codex_denied="$(printf '%s\n%s\n' "$DENIED" "$READ_ONLY_UNAVAILABLE" | unique_lines)"
@@ -241,8 +235,6 @@ codex_home="${run_directory}/codex-home"
 mkdir -p "$codex_home"
 hook="${SELF_DIR}/tool-policy-hook.sh"
 
-# allowed が空なら全ツール可。指定があるときは WebSearch / WebFetch (Agent / Task) のどちらかが
-# 含まれるときだけ有効にする。read-only では常に無効。
 web_enabled=false
 if [ "$profile" != read-only ] && ! has_line "$DENIED_BASES" WebSearch && ! has_line "$DENIED_BASES" WebFetch \
   && { [ -z "$ALLOWED" ] || has_line "$ALLOWED_BASES" WebSearch || has_line "$ALLOWED_BASES" WebFetch; }; then
@@ -316,7 +308,6 @@ enabled = false"
 fi
 printf '%s\n' "$config" > "${codex_home}/config.toml"
 
-# ── Claude: CLI 引数 ────────────────────────────────────────────────────
 profile_denied=""
 if [ "$profile" = read-only ]; then
   has_line "$ALLOWED_BASES" Bash || profile_denied=$'Bash\n'
@@ -337,7 +328,6 @@ claude_tool_args=""
 codex_bot_users="${ALLOWED_BOTS:-}"
 [ "$codex_bot_users" = '*' ] && codex_bot_users="${GITHUB_ACTOR:-}"
 
-# ── 出力 ────────────────────────────────────────────────────────────────
 output prompt "${PROMPT:-}"
 output schema_file "$schema_file"
 output system_prompt_file "$system_prompt_file"

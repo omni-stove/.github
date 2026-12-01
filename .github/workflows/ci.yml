@@ -106,9 +106,6 @@ on:
         value: ${{ jobs.review.outputs.result }}
 
 jobs:
-  # ============================================================================
-  # Code Review (指摘を出してインラインコメントとして投稿するだけ。提出は ci-gate.yml の finalize)
-  # ============================================================================
   review:
     name: Code Review
     if: inputs.run-review && github.event_name == 'pull_request'
@@ -123,7 +120,6 @@ jobs:
       # secrets は if で参照できないため env に落としてから step の if で見る。
       HAS_REVIEWER_APP: ${{ secrets.REVIEWER_GH_APP_ID != '' && secrets.REVIEWER_GH_APP_PRIVATE_KEY != '' }}
     outputs:
-      # finalize が参照する。review ステップがスキップ / 失敗したときは comments が空になる。
       comments: ${{ steps.review.outputs.structured-output }}
       result: ${{ steps.review.outcome }}
     steps:
@@ -161,10 +157,7 @@ jobs:
           pr-number: ${{ github.event.pull_request.number }}
           exclude-patterns: ${{ inputs.review-exclude-patterns }}
 
-      # 指摘は json-schema で {"comments":[{path,line,category,body}]} に強制する。
       # 既存実装との整合性判定で作業ツリーの読み取りが要るため、agent-run は read-only で実行する。
-      # diff が除外フィルタの結果 empty=true なら、中身のない diff をエージェントに渡さずスキップする。
-      # provider (Claude / Codex) は review-provider で切り替える。認証は env で渡す。
       - name: Run Code Review
         id: review
         if: steps.check.outputs.skip != 'true' && steps.diff.outputs.empty != 'true'

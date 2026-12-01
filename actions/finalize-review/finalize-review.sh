@@ -63,7 +63,6 @@ dismiss_stale_change_requests() {
   done
 }
 
-# --- lint / test に failure があるか。skipped / success / cancelled は failure ではない。
 LINT_TEST_FAILED=false
 for R in $LINT_TEST_RESULTS; do
   if [ "$R" = "failure" ]; then
@@ -72,20 +71,18 @@ for R in $LINT_TEST_RESULTS; do
   fi
 done
 
-# --- レビュー指摘の件数。壊れた入力は 0 件扱い。
 REVIEW_COMMENT_COUNT=$(jq '.comments | if type=="array" then length else 0 end' <<<"${COMMENTS_JSON}" 2>/dev/null || echo 0)
 case "$REVIEW_COMMENT_COUNT" in
   '' | *[!0-9]*) REVIEW_COMMENT_COUNT=0 ;;
 esac
 
-# --- レビューが失敗 / キャンセルで完了していないか。LLM 障害を「指摘 0 件」と誤認して
-# approve しないよう request-changes に倒す (skipped はレビュー対象外なので未完了扱いにしない)。
+# LLM 障害を「指摘 0 件」と誤認して approve しないよう request-changes に倒す
+# (skipped はレビュー対象外なので未完了扱いにしない)。
 REVIEW_INCOMPLETE=false
 case "$REVIEW_RESULT" in
   failure | cancelled) REVIEW_INCOMPLETE=true ;;
 esac
 
-# --- decision を決める。
 if [ "$LINT_TEST_FAILED" = "true" ] || [ "$REVIEW_COMMENT_COUNT" -gt 0 ] || [ "$REVIEW_INCOMPLETE" = "true" ]; then
   DECISION=request-changes
 else
@@ -93,7 +90,6 @@ else
 fi
 echo "lint/test failed=${LINT_TEST_FAILED} review_comments=${REVIEW_COMMENT_COUNT} review_incomplete=${REVIEW_INCOMPLETE} -> decision=${DECISION}"
 
-# --- 本文を組み立てる。
 REVIEW_EVIDENCE=""
 if [ "$REVIEW_RESULT" = "success" ]; then
   REVIEW_EVIDENCE="自動コードレビュー実施済み (指摘 ${REVIEW_COMMENT_COUNT} 件)。"
@@ -108,8 +104,7 @@ elif [ "$REVIEW_INCOMPLETE" = "true" ]; then
 else
   REQUEST_CHANGES_BODY="CI のログを確認してください。"
 fi
-# 緊急避難口の案内を request-changes 本文の末尾に添える。CI に止められたその場で
-# hotfix フローを提示し、急ぎのときに手段を思い出せるようにする。
+# CI に止められたその場で hotfix フローを提示し、急ぎのときに手段を思い出せるようにする。
 if [ -n "$BYPASS_LABELS" ]; then
   # shellcheck disable=SC2016 # バッククォートは Markdown のコードスパンとして literal に出す。
   labels_text="$(printf '%s' "$BYPASS_LABELS" | tr ',' '\n' | sed 's/^[[:space:]]*//; s/[[:space:]]*$//' | sed '/^$/d' | sed 's/.*/`&`/' | paste -sd '/' - | sed 's#/# / #g')"
@@ -128,7 +123,6 @@ if [ -n "$REVIEW_EVIDENCE" ]; then
 ${REVIEW_EVIDENCE}"
 fi
 
-# --- 新しい review を出す前に、自分の古い CHANGES_REQUESTED を畳む。
 dismiss_stale_change_requests
 
 case "$DECISION" in

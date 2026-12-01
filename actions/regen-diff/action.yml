@@ -93,8 +93,7 @@ runs:
         git-user-name: ${{ steps.token.outputs.bot-login }}
         git-user-email: ${{ format('{0}@users.noreply.github.com', steps.token.outputs.bot-login) }}
 
-    # 空の patch で上書きし pushed の印を置く。CI Gate はこの run が作り直す前のコミットを検証したとして落とすが、
-    # patch は積まない。
+    # CI Gate はこの run が作り直す前のコミットを検証したとして落とすが、patch は積まない。
     - name: Mark the patch as pushed
       if: steps.push.outputs.result == 'pushed'
       shell: bash

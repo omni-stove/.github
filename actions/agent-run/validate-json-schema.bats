@@ -25,7 +25,7 @@ validate() {
 }
 
 @test "reports type, required, enum, additionalProperties and items violations" {
-  run validate '{"type":"object","required":["count"],"additionalProperties":false,"properties":{"count":{"type":"integer"},"kind":{"type":"string","enum":["a"]},"list":{"type":"array","items":{"type":"integer"},"minItems":2}}}' \
+  run validate '{"type":"object","required":["count"],"additionalProperties":false,"properties":{"count":{"type":"integer"},"kind":{"type":"string","enum":["a"]},"list":{"type":"array","items":{"type":"integer"},"minItems":3}}}' \
     '{"count":"one","kind":"b","list":[1,"x"],"extra":true}'
   [ "$status" -eq 1 ]
   [[ "$output" == *'$.count must be integer'* ]]

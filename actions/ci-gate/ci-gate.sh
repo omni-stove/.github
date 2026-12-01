@@ -29,7 +29,6 @@ has_label() {
     <<<"$LABELS_JSON" >/dev/null 2>&1
 }
 
-# --- 緊急避難口: ラベル / ブランチ名で素通しにする。
 # カンマ区切りを 1 行 1 件に展開する (ラベル名に空白が入ることがあるため空白では割らない)。
 # パイプではなく here-string で回すのは、ループ内の exit を現在のシェルで効かせるため。
 while IFS= read -r label; do
@@ -54,7 +53,6 @@ while IFS= read -r prefix; do
 done <<<"$(printf '%s' "$BYPASS_BRANCH_PREFIXES" | tr ',' '\n')"
 emit "bypassed=false"
 
-# --- 結果を `name=result` の行に正規化する。JSON (toJSON(needs)) なら jq で展開する。
 normalized=""
 if printf '%s' "$RESULTS" | jq -e 'type == "object"' >/dev/null 2>&1; then
   normalized="$(jq -r 'to_entries[] | "\(.key)=\(.value.result // "")"' <<<"$RESULTS")"

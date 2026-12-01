@@ -63,7 +63,6 @@ delete_stale_fallback() {
   done < <(find_existing_fallback_ids)
 }
 
-# structured_output ({"comments":[...]}) から .comments 配列を取り出し、一時ファイルに正規化する。
 COMMENTS_JSON="${COMMENTS_JSON:-}"
 COMMENTS_FILE="$(mktemp)"
 if [ -z "${COMMENTS_JSON}" ]; then
@@ -85,7 +84,6 @@ if [ "${COUNT}" -eq 0 ]; then
   exit 0
 fi
 
-# 既存のインラインコメントを 1 回だけ取得 (path|line|body の組で重複判定する)。
 # ファイル単位コメントは line が null になり、本文にも "(Lnn の指摘) " 接頭辞が乗るため、
 # 接頭辞から行番号を復元したキーも併せて出力する。
 "${GH_CMD}" api --paginate "repos/${REPO}/pulls/${PR}/comments" \
@@ -97,8 +95,6 @@ fi
               (.body | sub("^\\(L[0-9]+ の指摘\\) "; ""))] | @tsv)' \
   > existing.tsv || : > existing.tsv
 
-# 重複していない新規コメントだけを NDJSON に絞り込む。重複判定キーは既存側と同じ @tsv で
-# 生成し、grep -qxF (行全体の完全一致) で突き合わせる。
 jq -c '.[]' "${COMMENTS_FILE}" | while IFS= read -r c; do
   p=$(jq -r '.path' <<<"$c")
   l=$(jq -r '.line' <<<"$c")
@@ -117,7 +113,6 @@ if [ "${NEW}" -eq 0 ]; then
   exit 0
 fi
 
-# インライン投稿に失敗した指摘を退避する NDJSON。最後に通常コメントへフォールバックする。
 FAILED_FILE="${WORK_FAILED_FILE:-failed-comments.ndjson}"
 : > "${FAILED_FILE}"
 export FAILED_FILE
@@ -192,7 +187,6 @@ if [ -z "${BATCH_ERROR}" ] || [[ "${BATCH_ERROR}" == *"HTTP 422"* ]]; then
     | xargs -0 -P "${PARALLELISM}" -I {} bash -c 'printf "%s" "$1" | post_one' _ {}
 fi
 
-# --- フォールバック投稿: インライン化に失敗した指摘を 1 件の通常コメントにまとめて投稿する。
 FAILED_COUNT=$(wc -l < "${FAILED_FILE}" | tr -d '[:space:]')
 if [ "${FAILED_COUNT}" -eq 0 ]; then
   delete_stale_fallback
