@@ -624,6 +624,33 @@ YAML
   grep -qx "      actions: read" .github/workflows/ci.yml
 }
 
+@test "--fix writes fix-request.yml dispatched with a PR and a request, keeping edited with: values on re-run" {
+  run bash "$SCRIPT" --fix --provider codex --ref v1
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"created	.github/workflows/fix-request.yml"* ]]
+  grep -qx "  workflow_dispatch:" .github/workflows/fix-request.yml
+  grep -qxF 'run-name: fix-request #${{ inputs.pr-number }}' .github/workflows/fix-request.yml
+  grep -qx "    uses: omni-stove/.github/.github/workflows/fix-request.yml@v1" .github/workflows/fix-request.yml
+  grep -qxF '      pr-number: ${{ inputs.pr-number }}' .github/workflows/fix-request.yml
+  grep -qxF '      request: ${{ inputs.request }}' .github/workflows/fix-request.yml
+  grep -qx "      provider: \"codex\"" .github/workflows/fix-request.yml
+  grep -qx "      actions: read" .github/workflows/fix-request.yml
+  sed -i.bak 's|^      provider: "codex"$|      provider: "codex"\n      tier: high|' .github/workflows/fix-request.yml
+  rm .github/workflows/fix-request.yml.bak
+  run bash "$SCRIPT" --ref v2
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"updated	.github/workflows/fix-request.yml"* ]]
+  grep -qx "    uses: omni-stove/.github/.github/workflows/fix-request.yml@v2" .github/workflows/fix-request.yml
+  grep -qx "      tier: high" .github/workflows/fix-request.yml
+  [ "$(grep -cxF '      pr-number: ${{ inputs.pr-number }}' .github/workflows/fix-request.yml)" -eq 1 ]
+}
+
+@test "without --fix no fix-request.yml is written" {
+  run bash "$SCRIPT"
+  [ "$status" -eq 0 ]
+  [ ! -e .github/workflows/fix-request.yml ]
+}
+
 @test "the lint job of a pnpm repo installs unfrozen and hands the lockfile to regen-diff before linting" {
   run bash "$SCRIPT" --ref v1
   [ "$status" -eq 0 ]

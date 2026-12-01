@@ -2,6 +2,9 @@ name: Agent Fix
 
 # CI の失敗とレビュー指摘をコーディングエージェントに直させ、PR の head に 1 コミット積む reusable workflow。
 # ci.yml / ci-gate.yml の fix ジョブが、actions/decide-fix の判定 (起動可否ときっかけ) を受けて呼ぶ。
+# fix-request.yml は人や agent の依頼 (trigger=request) で呼び、依頼文を指示の中心に、CI の失敗とレビュー指摘を
+# 文脈として渡す。依頼は誰かが明示的に頼んだものなので、自動修正の連続上限では止めず、コミットの接頭辞を
+# [agent-request] にして連続の数え直しにする。
 #
 # エージェントは依存を入れず、テストも走らせない。渡すのは actions/fix-context が集めた CI 失敗ログ・
 # PR の背景・未解決のレビュー指摘とコードだけで、push 後に走る次の CI が修正の検証になる。
@@ -29,15 +32,19 @@ on:
         type: string
         required: true
       trigger:
-        description: 修正のきっかけ (ci | review)
+        description: 修正のきっかけ (ci | review | request)
         type: string
         required: true
+      request:
+        description: trigger=request のとき、何を直すか (エージェントへの依頼文)
+        type: string
+        default: ""
       fix-review-comments:
         description: レビュー指摘も修正対象にするか。'false' なら trigger=ci でも lint / test の失敗だけを直す
         type: string
         default: "true"
       workflow-run-id:
-        description: trigger=ci のとき、失敗ログを引く CI run の ID
+        description: trigger=ci / request のとき、失敗ログを引く CI run の ID
         type: string
         default: ""
       provider:
@@ -237,7 +244,11 @@ jobs:
           system-prompt: "Always output in Japanese."
           json-schema: '{"type":"object","required":["summary","replies","blocked_by_external"],"additionalProperties":false,"properties":{"blocked_by_external":{"type":"boolean","description":"lint/test 失敗の原因が PR の差分外 (既定ブランチや別ブランチ) にあり、この PR では直せないなら true。その失敗は編集せず、原因を summary に書く。判断できないなら false。"},"summary":{"type":"string","description":"したことだけを書く。1 行目はコミット件名になる。見送った指摘はその根拠、修正不要ならその旨を書く。"},"replies":{"type":"array","description":"レビュー指摘ごとの対応内容。該当なしなら空配列。","items":{"type":"object","required":["comment_id","note"],"additionalProperties":false,"properties":{"comment_id":{"type":"integer","description":"返信先。指摘の見出しにある [comment_id=N] の N。"},"note":{"type":"string","description":"その指摘に対して何をしたか。直さなかったならその理由。"}}}}}}'
           prompt: |
-            Fix what is reported below, and nothing else.
+            ${{ inputs.trigger == 'request' && 'Do what the request below asks, and nothing else. The CI failures and review comments after it are context: act on them only as far as the request asks.' || 'Fix what is reported below, and nothing else.' }}
+
+            ${{ inputs.trigger == 'request' && '## Request' || '' }}
+
+            ${{ inputs.trigger == 'request' && inputs.request || '' }}
 
             ${{ steps.context.outputs.pr-context }}
 
@@ -251,7 +262,7 @@ jobs:
 
             Fix the root cause with the smallest change that holds, leaving a test's assertions and unrelated code as they are. Leave lockfiles and generated files to their generators.
 
-            A failing lint or test still needs a fix whatever the discussion settled, unless the log shows the runner rather than the code gave way.
+            ${{ inputs.trigger != 'request' && 'A failing lint or test still needs a fix whatever the discussion settled, unless the log shows the runner rather than the code gave way.' || '' }}
 
             Add a `replies` entry for each review comment you addressed or deliberately skipped.
 
@@ -280,6 +291,7 @@ jobs:
         with:
           ref: ${{ inputs.ref }}
           pr-number: ${{ inputs.pr-number }}
+          commit-prefix: ${{ inputs.trigger == 'request' && '[agent-request]' || '[agent-fix]' }}
           resolved-merge: ${{ steps.resolved.outputs.merge-sha }}
           structured: ${{ steps.agent.outputs.structured-output }}
           github-token: ${{ steps.app.outputs.token }}

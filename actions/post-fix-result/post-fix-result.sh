@@ -96,10 +96,10 @@ case "$RESULT" in
     exit 0
     ;;
   conflict)
-    upsert_comment "<!-- agent-fix-conflict -->" "自動修正 (\`[agent-fix]\`) を最新の \`${REF:-head}\` と base に積み直すとコンフリクトしたため、push を見送った。手で直してほしい。${run_link}"
+    upsert_comment "<!-- agent-fix-conflict -->" "自動修正を最新の \`${REF:-head}\` と base に積み直すとコンフリクトしたため、push を見送った。手で直してほしい。${run_link}"
     ;;
   unresolved)
-    upsert_comment "<!-- agent-fix-conflict -->" "CI の実行中に \`${REF:-head}\` が base とコンフリクトするようになり、自動では解消しきれなかったため push を見送った。手で直してほしい。${run_link}"
+    upsert_comment "<!-- agent-fix-conflict -->" "\`${REF:-head}\` が base とコンフリクトしていて、自動では解消しきれなかったため push を見送った。手で直してほしい。${run_link}"
     ;;
 esac
 

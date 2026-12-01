@@ -4,6 +4,8 @@
 #
 # 次の全てを満たすときだけ only=true にし、それ以外と判定の途中の失敗は false (CI を回す) に倒す:
 #   - HEAD がマージコミットで、第 1 親が push 前の head (BEFORE)、第 2 親が origin/BASE に含まれる
+#   - HEAD の author が bot (名前が [bot] で終わる) ではない。エージェントの解消は誰も見ておらず、解消で base の
+#     変更を捨てるデグレは PR の差分を見る Code Review でしか拾えないため
 #   - 2 つの親の自動マージがコンフリクトし、HEAD がその結果と変えているのはコンフリクトしたパスだけ
 #     (きれいにマージできる base の取り込みは解消ではなく、まだ誰も検証していない組み合わせなので回す)
 #   - 解消したパスにコンフリクトのマーカーが残っていない
@@ -41,6 +43,8 @@ run_ci() {
 
 read -r _ p1 p2 extra <<<"$("${GIT_CMD}" rev-list --parents -n 1 "$HEAD_SHA" 2>/dev/null || true)"
 [ -n "${p2:-}" ] && [ -z "${extra:-}" ] || run_ci "HEAD is not a two-parent merge"
+author="$("${GIT_CMD}" log -1 --format=%an "$HEAD_SHA")"
+[[ "$author" != *"[bot]" ]] || run_ci "HEAD is a merge by ${author}, which nobody has checked"
 [ "$p1" = "$("${GIT_CMD}" rev-parse -q --verify "${BEFORE}^{commit}" 2>/dev/null || true)" ] \
   || run_ci "the first parent of HEAD is not the previous head ${BEFORE}"
 "${GIT_CMD}" merge-base --is-ancestor "$p2" "origin/${BASE}" 2>/dev/null \

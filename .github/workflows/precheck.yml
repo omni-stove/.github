@@ -12,6 +12,7 @@ name: Precheck
 # - CI Gate を通った head に base をマージしてコンフリクトを解消しただけの push (actions/check-conflict-resolution)
 #   では、review を 'false'、resolution-only を 'true' にする。lint / test は回し、Code Review は飛ばす。
 #   レビューの対象の PR 自身の差分は解消でほとんど変わらないが、base の変更との組み合わせはまだ誰も検証していないため。
+#   bot (エージェント) が作ったマージは解消だけでも resolution-only にせず、Code Review も回す。
 #   CI Gate はこの run で approve / request-changes を提出しない。
 
 on:

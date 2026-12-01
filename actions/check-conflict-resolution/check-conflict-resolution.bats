@@ -63,6 +63,15 @@ resolve() {
   grep -qx 'only=true' "$GITHUB_OUTPUT"
 }
 
+@test "a merge that only resolves the conflicts but is by a bot runs CI" {
+  git config user.name 'agent[bot]'
+  resolve 'a\nhead\nbase\nc\n'
+  run bash "$SCRIPT"
+  [ "$status" -eq 0 ]
+  grep -qx 'only=false' "$GITHUB_OUTPUT"
+  [[ "$output" == *"agent[bot]"* ]]
+}
+
 @test "a merge that also changes a path that did not conflict runs CI" {
   git merge -q origin/main >/dev/null 2>&1 || true
   printf 'a\nhead\nbase\nc\n' > app.txt
