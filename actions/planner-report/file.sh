@@ -7,6 +7,7 @@
 #   着手する)、あるものはラベル無しで作って blocked by を張る (unblock.yml が後でラベルを付ける)。bug には Bug の
 #   issue type を付ける。manual はラベル付きで、他のすべての子に blocked by を張る
 # - existing_issue のある項目は作らず、その Issue を sub-issue にする
+# - 作る子 Issue には親 Issue の assignee をそのまま付ける
 # - 子 Issue の本文はやることと確認方法だけにする。実装の仕方は Worker に任せる
 # - 親 Issue のタイトルを計画の title に替え (1 件だけのときも親として同じ title を使う)、本文の末尾に目的と完了条件だけを書き、起動ラベルを外す。決めたことは子 Issue の task が持ち、分割は sub-issue が示す
 #
@@ -49,6 +50,9 @@ if [ -n "$single" ]; then
 else
   # 1 周目で全部作ってから 2 周目で blocked by を張るので、blocked_by が後ろの key を指していてもよい。
   numbers='{}'
+  assignees="$("$GH_CMD" issue view "$parent" --json assignees --jq '[.assignees[].login] | join(",")')"
+  create_args=()
+  [ -z "$assignees" ] || create_args=(--assignee "$assignees")
   while IFS= read -r item; do
     key="$(jq -r .key <<<"$item")"
     label="$(jq -r .label <<<"$item")"
@@ -63,9 +67,9 @@ else
         "$GH_CMD" label create manual --description "Done by hand on the user's machine, not by the issue worker" >/dev/null 2>&1 || true
       fi
       if [ "$label" = manual ] || jq -e '.blocked_by == []' >/dev/null <<<"$item"; then
-        url="$("$GH_CMD" issue create --title "$title" --body "$body" --label "$label")"
+        url="$("$GH_CMD" issue create --title "$title" --body "$body" --label "$label" "${create_args[@]}")"
       else
-        url="$("$GH_CMD" issue create --title "$title" --body "$body")"
+        url="$("$GH_CMD" issue create --title "$title" --body "$body" "${create_args[@]}")"
       fi
       number="${url##*/}"
     fi

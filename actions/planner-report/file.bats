@@ -12,6 +12,7 @@ setup() {
   echo 20 > "$STATE/next"
   echo 0 > "$STATE/sub_issues"
   echo '[]' > "$STATE/labels"
+  echo '[]' > "$STATE/assignees"
   printf '通知を足したい' > "$STATE/body"
   cat > "$BATS_TEST_TMPDIR/gh" <<STUB
 #!/usr/bin/env bash
@@ -22,8 +23,8 @@ case "\$1 \$2" in
     n="\$(cat "$STATE/next")"; echo \$((n + 1)) > "$STATE/next"
     echo "https://github.com/o/r/issues/\$n" ;;
   "issue view")
-    jq -nr --arg body "\$(cat "$STATE/body")" --argjson labels "\$(cat "$STATE/labels")" --arg url "https://github.com/o/r/issues/\$3" \
-      '{body: \$body, url: \$url, labels: [\$labels[] | {name: .}]}' | jq -r "\$(jq_arg "\$@")" ;;
+    jq -nr --arg body "\$(cat "$STATE/body")" --argjson labels "\$(cat "$STATE/labels")" --argjson assignees "\$(cat "$STATE/assignees")" --arg url "https://github.com/o/r/issues/\$3" \
+      '{body: \$body, url: \$url, labels: [\$labels[] | {name: .}], assignees: [\$assignees[] | {login: .}]}' | jq -r "\$(jq_arg "\$@")" ;;
   "issue edit")
     while [ \$# -gt 0 ]; do [ "\$1" = --body ] && printf '%s' "\$2" > "$STATE/new-body"; shift; done ;;
   "api repos/{owner}/{repo}/issues/7/sub_issues") cat "$STATE/sub_issues" ;;
@@ -73,6 +74,23 @@ base を見る --label implementation' "$CALLS"
   ! grep -qE '決めたこと|前提にした制約|ui の題' "$STATE/new-body"
   grep -qxF 'gh issue edit 7 --remove-label planning' "$CALLS"
   grep -qF 'gh issue edit 7 --title 通知を足す --body ' "$CALLS"
+}
+
+@test "作る子 Issue には親の assignee を付け、既存の Issue には付けない" {
+  echo '["alice","bob"]' > "$STATE/assignees"
+  export RESULT="$(jq -c --argjson i "[$(item base implementation '[]'),$(item fix bug '["base"]'),$(item ui implementation '[]' 3)]" '.issues = $i' <<<"$BASE")"
+  run bash "$SCRIPT"
+  [ "$status" -eq 0 ]
+  grep -qxF 'base を見る --label implementation --assignee alice,bob' "$CALLS"
+  grep -qxF 'fix を見る --assignee alice,bob' "$CALLS"
+  ! grep -qE 'issue edit 3 ' "$CALLS"
+}
+
+@test "親に assignee が無ければ子にも付けない" {
+  export RESULT="$(jq -c --argjson i "[$(item base implementation '[]'),$(item fix bug '["base"]')]" '.issues = $i' <<<"$BASE")"
+  run bash "$SCRIPT"
+  [ "$status" -eq 0 ]
+  ! grep -qF -- '--assignee' "$CALLS"
 }
 
 @test "1 件だけなら子を作らず、親の本文に目的とやることを足して起動ラベルを外してからラベルを付ける" {
