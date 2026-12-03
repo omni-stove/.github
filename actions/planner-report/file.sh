@@ -5,10 +5,9 @@
 # - issues が bug / implementation の 1 件だけなら子を作らず、親 Issue にそのラベルを付ける
 # - それ以外は issues を親の sub-issue として作る。blocked_by の無いものはラベル付きで作り (labeled で Issue Worker が
 #   着手する)、あるものはラベル無しで作って blocked by を張る (unblock.yml が後でラベルを付ける)。bug には Bug の
-#   issue type を付ける。manual はラベル付きで、他のすべての子に blocked by を張る
-# - manual 以外の子が 2 件以上なら、実装しなかった要求を集める「残り作業」Issue もラベル無しの sub-issue として作る。manual 以外の
-#   すべての子に blocked by を張り、manual はこれも待つ。出力の issues には
-#   key「残り作業」で入れる
+#   issue type を付ける。manual はラベル付きで作る
+# - 子のうち manual 以外をすべて待つ「残り作業」Issue を足し、manual は「残り作業」だけを待つ。残り作業には、実装しなかった
+#   要求がコメントで集まる (actions/create-issue-pr)。出力の issues にも key「残り作業」で入る
 # - existing_issue のある項目は作らず、その Issue を sub-issue にする
 # - 作る子 Issue には親 Issue の assignee をそのまま付ける
 # - 子 Issue の本文はやることと確認方法だけにする。実装の仕方は Worker に任せる
@@ -53,6 +52,19 @@ if [ -n "$single" ]; then
 else
   # 1 周目で全部作ってから 2 周目で blocked by を張るので、blocked_by が後ろの key を指していてもよい。
   numbers='{}'
+  # 計画の key は英小文字・数字・ハイフンだけなので「残り作業」と重ならない。タイトルは create-issue-pr.sh と
+  # resolve-issue.sh が残り作業 Issue を見分けるのに使うので変えない。manual だけの計画に足さないのは、待ちの無い
+  # 残り作業は Unblock が着手させず、manual が止まるため。
+  RESULT="$(jq -c '
+    [.issues[] | select(.label != "manual")] as $work
+    | if $work == [] then . else
+        .issues = $work + [{
+          key: "残り作業", label: "implementation", title: "残り作業", existing_issue: null,
+          blocked_by: [$work[].key],
+          task: "同じ親の Issue で実装しなかった要求が、この Issue のコメントに集まる。コメントの各項目を今のコードで確かめ、やるもの・解消済みのもの・もう不要なものに分け、やるものをまとめて実装する。やらない項目は理由を書く。やるものが無ければ、変更せずに閉じる。",
+          check: "コメントの各項目が、実装されたか、やらない理由が書かれている。"
+        }] + [.issues[] | select(.label == "manual") | .blocked_by = ["残り作業"]]
+      end' <<<"$RESULT")"
   assignees="$("$GH_CMD" issue view "$parent" --json assignees --jq '[.assignees[].login] | join(",")')"
   create_args=()
   [ -z "$assignees" ] || create_args=(--assignee "$assignees")
@@ -84,23 +96,6 @@ else
     filed="$(jq -c --arg k "$key" --argjson n "$number" --arg u "$url" '. + [{key: $k, number: $n, url: $u}]' <<<"$filed")"
   done < <(jq -c '.issues[]' <<<"$RESULT")
 
-  leftover=null
-  if [ "$(jq '[.issues[] | select(.label != "manual")] | length' <<<"$RESULT")" -gt 1 ]; then
-    leftover_body="$(printf '親: #%s\n\n## やること\n\n同じ親の Issue で実装しなかった要求を、この Issue のコメントに集める。待っている Issue がすべて閉じたら、コメントの各項目を今のコードで確かめ、やるもの・解消済みのもの・もう不要なものに分け、やるものをまとめて実装する。やらない項目は理由を書く。やるものが無ければ、変更せずに閉じる。' "$parent")"
-    # 他の子は既に着手されているので、作り損ねても起票を失敗にしない。実装しなかった要求は PR の本文に書かれる。
-    # タイトルは create-issue-pr.sh と resolve-issue.sh が残り作業 Issue を見分けるのに使うので変えない。
-    if url="$("$GH_CMD" issue create --title "残り作業" --body "$leftover_body" ${create_args[@]+"${create_args[@]}"})"; then
-      leftover="${url##*/}"
-      # 計画の key は英小文字・数字・ハイフンだけなので重ならない。
-      filed="$(jq -c --argjson n "$leftover" --arg u "$url" '. + [{key: "残り作業", number: $n, url: $u}]' <<<"$filed")"
-      child_id="$(issue_id "$leftover")" &&
-        "$GH_CMD" api --method POST "repos/{owner}/{repo}/issues/${parent}/sub_issues" -F "sub_issue_id=${child_id}" >/dev/null ||
-        echo "::warning::${url} を #${parent} の sub-issue にできなかった" >&2
-    else
-      echo "::warning::#${parent} の残り作業 Issue を作れなかった" >&2
-    fi
-  fi
-
   while IFS=$'\t' read -r number waits type; do
     for w in $waits; do
       id="$(issue_id "$w")" &&
@@ -111,13 +106,11 @@ else
       "$GH_CMD" api --method PATCH "repos/{owner}/{repo}/issues/${number}" -f type=Bug >/dev/null ||
         echo "::warning::#${number} に Bug の issue type を付けられなかった。unblock では implementation が付く" >&2
     fi
-  done < <(jq -r --argjson n "$numbers" --argjson leftover "$leftover" '
-    [.issues[] | select(.label != "manual") | $n[.key]] as $children
-    | (if $leftover == null then empty else "\($leftover)\t\($children | map(tostring) | join(" "))\t-" end),
-      (.issues[] | select(.existing_issue == null)
-    | (if .label == "manual" then $children + [$leftover // empty] else [.blocked_by[] | $n[.]] end) as $waits
+  done < <(jq -r --argjson n "$numbers" '
+    .issues[] | select(.existing_issue == null)
+    | [.blocked_by[] | $n[.]] as $waits
     | select(($waits | length) > 0)
-    | "\($n[.key])\t\($waits | map(tostring) | join(" "))\t\(if .label == "bug" then "bug" else "-" end)")' <<<"$RESULT")
+    | "\($n[.key])\t\($waits | map(tostring) | join(" "))\t\(if .label == "bug" then "bug" else "-" end)"' <<<"$RESULT")
 fi
 
 body="$("$GH_CMD" issue view "$parent" --json body --jq .body)"
