@@ -65,10 +65,14 @@ base を見る --label implementation' "$CALLS"
   grep -qxF 'gh api --method POST repos/{owner}/{repo}/issues/21/dependencies/blocked_by -F issue_id=2000' "$CALLS"
   grep -qxF 'gh api --method POST repos/{owner}/{repo}/issues/21/dependencies/blocked_by -F issue_id=300' "$CALLS"
   grep -qxF 'gh api --method PATCH repos/{owner}/{repo}/issues/21 -f type=Bug' "$CALLS"
-  for w in 2000 2100 300; do
+  for w in 2000 2100 300 2300; do
     grep -qxF "gh api --method POST repos/{owner}/{repo}/issues/22/dependencies/blocked_by -F issue_id=${w}" "$CALLS"
   done
   ! grep -q 'issues/20/dependencies' "$CALLS"
+  grep -qxF 'gh issue create --title 残り作業 --body 親: #7' "$CALLS"
+  ! grep -qF '変更せずに閉じる。 --label' "$CALLS" || false
+  grep -qxF 'gh api --method POST repos/{owner}/{repo}/issues/7/sub_issues -F sub_issue_id=2300' "$CALLS"
+  [ "$(grep -o 'issues/23/dependencies/blocked_by -F issue_id=.*' "$CALLS" | cut -d= -f2 | paste -sd' ' -)" = '2000 2100 300' ]
   [ "$(jq -c '[.parent.number, (.issues | map([.key, .number]))]' <<<"$output")" = '[7,[["base",20],["fix",21],["ui",3],["check",22]]]' ]
   grep -qxF '通知設定を作る' "$STATE/new-body"
   ! grep -qE '決めたこと|前提にした制約|ui の題' "$STATE/new-body"
@@ -132,4 +136,23 @@ base を見る --label implementation' "$CALLS"
   [ "$status" -ne 0 ]
   [[ "$output" == *"既に bug"* ]]
   ! grep -qE 'issue (create|edit)' "$CALLS"
+}
+
+@test "manual 以外の子が 1 件以下なら残り作業を作らない" {
+  for i in "$(item check manual '[]')" "$(item ui implementation '[]' 3)" "$(item ui implementation '[]'),$(item check manual '[]')"; do
+    : > "$CALLS"
+    export RESULT="$(jq -c --argjson i "[$i]" '.issues = $i' <<<"$BASE")"
+    run bash "$SCRIPT"
+    [ "$status" -eq 0 ]
+    ! grep -qF '残り作業' "$CALLS" || false
+  done
+}
+
+@test "残り作業を作れなくても起票は成功し、manual は他の子を待つ" {
+  sed -i.bak 's|"issue create")|"issue create") [ "$4" != 残り作業 ] \|\| exit 1|' "$GH_CMD"
+  export RESULT="$(jq -c --argjson i "[$(item base implementation '[]'),$(item ui implementation '[]'),$(item check manual '[]')]" '.issues = $i' <<<"$BASE")"
+  run --separate-stderr bash "$SCRIPT"
+  [ "$status" -eq 0 ]
+  [ "$(jq -c '[.issues[].key]' <<<"$output")" = '["base","ui","check"]' ]
+  [ "$(grep -o 'issues/22/dependencies/blocked_by -F issue_id=.*' "$CALLS" | cut -d= -f2 | paste -sd' ' -)" = '2000 2100' ]
 }

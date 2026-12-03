@@ -5,3 +5,5 @@ Implement the feature in issue #{ISSUE} "{TITLE}" at production quality: real DB
 </issue_body>
 
 Review the prototype PR's code first if the issue references one.
+
+If the current code already covers everything the issue asks for, or a decision or change made it unnecessary, change nothing, give the reason for each item in `message` and set `nothing_to_do` to true. An item that is needed but cannot be done in this environment is not unnecessary: list it in `unimplemented` and leave `nothing_to_do` false.
