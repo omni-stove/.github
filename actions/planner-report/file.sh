@@ -7,7 +7,8 @@
 #   着手する)、あるものはラベル無しで作って blocked by を張る (unblock.yml が後でラベルを付ける)。bug には Bug の
 #   issue type を付ける。manual はラベル付きで、他のすべての子に blocked by を張る
 # - manual 以外の子が 2 件以上なら、実装しなかった要求を集める「残り作業」Issue もラベル無しの sub-issue として作る。manual 以外の
-#   すべての子に blocked by を張り、manual はこれも待つ。出力の issues には入れない
+#   すべての子に blocked by を張り、manual はこれも待つ。出力の issues には
+#   key「残り作業」で入れる
 # - existing_issue のある項目は作らず、その Issue を sub-issue にする
 # - 作る子 Issue には親 Issue の assignee をそのまま付ける
 # - 子 Issue の本文はやることと確認方法だけにする。実装の仕方は Worker に任せる
@@ -90,6 +91,8 @@ else
     # タイトルは create-issue-pr.sh と resolve-issue.sh が残り作業 Issue を見分けるのに使うので変えない。
     if url="$("$GH_CMD" issue create --title "残り作業" --body "$leftover_body" ${create_args[@]+"${create_args[@]}"})"; then
       leftover="${url##*/}"
+      # 計画の key は英小文字・数字・ハイフンだけなので重ならない。
+      filed="$(jq -c --argjson n "$leftover" --arg u "$url" '. + [{key: "残り作業", number: $n, url: $u}]' <<<"$filed")"
       child_id="$(issue_id "$leftover")" &&
         "$GH_CMD" api --method POST "repos/{owner}/{repo}/issues/${parent}/sub_issues" -F "sub_issue_id=${child_id}" >/dev/null ||
         echo "::warning::${url} を #${parent} の sub-issue にできなかった" >&2

@@ -73,7 +73,7 @@ base を見る --label implementation' "$CALLS"
   ! grep -qF '変更せずに閉じる。 --label' "$CALLS" || false
   grep -qxF 'gh api --method POST repos/{owner}/{repo}/issues/7/sub_issues -F sub_issue_id=2300' "$CALLS"
   [ "$(grep -o 'issues/23/dependencies/blocked_by -F issue_id=.*' "$CALLS" | cut -d= -f2 | paste -sd' ' -)" = '2000 2100 300' ]
-  [ "$(jq -c '[.parent.number, (.issues | map([.key, .number]))]' <<<"$output")" = '[7,[["base",20],["fix",21],["ui",3],["check",22]]]' ]
+  [ "$(jq -c '[.parent.number, (.issues | map([.key, .number]))]' <<<"$output")" = '[7,[["base",20],["fix",21],["ui",3],["check",22],["残り作業",23]]]' ]
   grep -qxF '通知設定を作る' "$STATE/new-body"
   ! grep -qE '決めたこと|前提にした制約|ui の題' "$STATE/new-body"
   grep -qxF 'gh issue edit 7 --remove-label planning' "$CALLS"
