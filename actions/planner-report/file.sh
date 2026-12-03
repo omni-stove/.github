@@ -5,7 +5,9 @@
 # - issues が bug / implementation の 1 件だけなら子を作らず、親 Issue にそのラベルを付ける
 # - それ以外は issues を親の sub-issue として作る。blocked_by の無いものはラベル付きで作り (labeled で Issue Worker が
 #   着手する)、あるものはラベル無しで作って blocked by を張る (unblock.yml が後でラベルを付ける)。bug には Bug の
-#   issue type を付ける。manual はラベル付きで、他のすべての子に blocked by を張る
+#   issue type を付ける。manual はラベル付きで作る
+# - 子のうち manual 以外をすべて待つ「残り作業」Issue を足し、manual は「残り作業」だけを待つ。残り作業には、実装しなかった
+#   要求がコメントで集まる (actions/create-issue-pr)。出力の issues にも key「残り作業」で入る
 # - existing_issue のある項目は作らず、その Issue を sub-issue にする
 # - 作る子 Issue には親 Issue の assignee をそのまま付ける
 # - 子 Issue の本文はやることと確認方法だけにする。実装の仕方は Worker に任せる
@@ -50,6 +52,19 @@ if [ -n "$single" ]; then
 else
   # 1 周目で全部作ってから 2 周目で blocked by を張るので、blocked_by が後ろの key を指していてもよい。
   numbers='{}'
+  # 計画の key は英小文字・数字・ハイフンだけなので「残り作業」と重ならない。タイトルは create-issue-pr.sh と
+  # resolve-issue.sh が残り作業 Issue を見分けるのに使うので変えない。manual だけの計画に足さないのは、待ちの無い
+  # 残り作業は Unblock が着手させず、manual が止まるため。
+  RESULT="$(jq -c '
+    [.issues[] | select(.label != "manual")] as $work
+    | if $work == [] then . else
+        .issues = $work + [{
+          key: "残り作業", label: "implementation", title: "残り作業", existing_issue: null,
+          blocked_by: [$work[].key],
+          task: "同じ親の Issue で実装しなかった要求が、この Issue のコメントに集まる。コメントの各項目を今のコードで確かめ、やるもの・解消済みのもの・もう不要なものに分け、やるものをまとめて実装する。やらない項目は理由を書く。やるものが無ければ、変更せずに閉じる。",
+          check: "コメントの各項目が、実装されたか、やらない理由が書かれている。"
+        }] + [.issues[] | select(.label == "manual") | .blocked_by = ["残り作業"]]
+      end' <<<"$RESULT")"
   assignees="$("$GH_CMD" issue view "$parent" --json assignees --jq '[.assignees[].login] | join(",")')"
   create_args=()
   [ -z "$assignees" ] || create_args=(--assignee "$assignees")
@@ -92,9 +107,8 @@ else
         echo "::warning::#${number} に Bug の issue type を付けられなかった。unblock では implementation が付く" >&2
     fi
   done < <(jq -r --argjson n "$numbers" '
-    [.issues[] | select(.label != "manual") | $n[.key]] as $children
-    | .issues[] | select(.existing_issue == null)
-    | (if .label == "manual" then $children else [.blocked_by[] | $n[.]] end) as $waits
+    .issues[] | select(.existing_issue == null)
+    | [.blocked_by[] | $n[.]] as $waits
     | select(($waits | length) > 0)
     | "\($n[.key])\t\($waits | map(tostring) | join(" "))\t\(if .label == "bug" then "bug" else "-" end)"' <<<"$RESULT")
 fi

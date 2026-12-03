@@ -65,11 +65,13 @@ base を見る --label implementation' "$CALLS"
   grep -qxF 'gh api --method POST repos/{owner}/{repo}/issues/21/dependencies/blocked_by -F issue_id=2000' "$CALLS"
   grep -qxF 'gh api --method POST repos/{owner}/{repo}/issues/21/dependencies/blocked_by -F issue_id=300' "$CALLS"
   grep -qxF 'gh api --method PATCH repos/{owner}/{repo}/issues/21 -f type=Bug' "$CALLS"
-  for w in 2000 2100 300; do
-    grep -qxF "gh api --method POST repos/{owner}/{repo}/issues/22/dependencies/blocked_by -F issue_id=${w}" "$CALLS"
-  done
+  [ "$(grep -o 'issues/22/dependencies/blocked_by -F issue_id=.*' "$CALLS" | cut -d= -f2 | paste -sd' ' -)" = '2000 2100 300' ]
+  [ "$(grep -o 'issues/23/dependencies/blocked_by -F issue_id=.*' "$CALLS" | cut -d= -f2)" = 2200 ]
   ! grep -q 'issues/20/dependencies' "$CALLS"
-  [ "$(jq -c '[.parent.number, (.issues | map([.key, .number]))]' <<<"$output")" = '[7,[["base",20],["fix",21],["ui",3],["check",22]]]' ]
+  grep -qxF 'gh issue create --title 残り作業 --body 親: #7' "$CALLS"
+  ! grep -qE '理由が書かれている。 --label' "$CALLS" || false
+  grep -qxF 'gh api --method POST repos/{owner}/{repo}/issues/7/sub_issues -F sub_issue_id=2200' "$CALLS"
+  [ "$(jq -c '[.parent.number, (.issues | map([.key, .number]))]' <<<"$output")" = '[7,[["base",20],["fix",21],["ui",3],["残り作業",22],["check",23]]]' ]
   grep -qxF '通知設定を作る' "$STATE/new-body"
   ! grep -qE '決めたこと|前提にした制約|ui の題' "$STATE/new-body"
   grep -qxF 'gh issue edit 7 --remove-label planning' "$CALLS"
@@ -132,4 +134,27 @@ base を見る --label implementation' "$CALLS"
   [ "$status" -ne 0 ]
   [[ "$output" == *"既に bug"* ]]
   ! grep -qE 'issue (create|edit)' "$CALLS"
+}
+
+@test "manual 以外の子が 1 件でも残り作業を足し、manual はそれだけを待つ" {
+  export RESULT="$(jq -c --argjson i "[$(item check manual '["ui"]'),$(item ui implementation '[]' 3)]" '.issues = $i' <<<"$BASE")"
+  run bash "$SCRIPT"
+  [ "$status" -eq 0 ]
+  [ "$(jq -c '[.issues[] | [.key, .number]]' <<<"$output")" = '[["ui",3],["残り作業",20],["check",21]]' ]
+  [ "$(grep -o 'issues/[0-9]*/dependencies.*' "$CALLS" | paste -sd' ' -)" = 'issues/20/dependencies/blocked_by -F issue_id=300 issues/21/dependencies/blocked_by -F issue_id=2000' ]
+}
+
+@test "manual だけの計画では残り作業を作らず、manual は何も待たない" {
+  export RESULT="$(jq -c --argjson i "[$(item check manual '[]')]" '.issues = $i' <<<"$BASE")"
+  run bash "$SCRIPT"
+  [ "$status" -eq 0 ]
+  ! grep -qF '残り作業' "$CALLS" || false
+  ! grep -qF 'dependencies' "$CALLS" || false
+}
+
+@test "残り作業を作れなければ失敗する" {
+  sed -i.bak 's|"issue create")|"issue create") [ "$4" != 残り作業 ] \|\| exit 1|' "$GH_CMD"
+  export RESULT="$(jq -c --argjson i "[$(item base implementation '[]'),$(item ui implementation '[]')]" '.issues = $i' <<<"$BASE")"
+  run bash "$SCRIPT"
+  [ "$status" -ne 0 ]
 }

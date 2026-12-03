@@ -27,6 +27,10 @@ inputs:
     description: 起動を許すユーザーの login (カンマ区切り)。空なら誰でも
     required: false
     default: ""
+  app-login:
+    description: 自前の agent App の bot login。そのコメントもタスク文に入れる。空なら bot のコメントは入れず、empty-leftover も判定しない
+    required: false
+    default: ""
   github-token:
     description: Issue を読むトークン
     required: false
@@ -63,8 +67,11 @@ outputs:
   scope-label:
     description: 編集スコープのラベル名 (PR に引き継ぐ)。無ければ空
     value: ${{ steps.resolve.outputs.scope_label }}
+  empty-leftover:
+    description: コメントの無い残り作業 Issue なら 'true' (mode は空)。それ以外は空
+    value: ${{ steps.resolve.outputs.empty_leftover }}
   task:
-    description: エージェントに渡すタスク文 (Issue の本文とスコープ込み)
+    description: エージェントに渡すタスク文 (Issue の本文、書き込み権限のある人と agent App のコメント、スコープ込み)
     value: ${{ steps.resolve.outputs.task }}
 
 runs:
@@ -80,6 +87,7 @@ runs:
         SCOPE_DIR: ${{ inputs.scope-dir }}
         SENDER: ${{ inputs.sender }}
         ALLOWED_USERS: ${{ inputs.allowed-users }}
+        APP_LOGIN: ${{ inputs.app-login }}
         GH_TOKEN: ${{ inputs.github-token }}
         # 走らせないラベルでは checkout しないので、gh がリポジトリを推定できるよう明示する。
         GH_REPO: ${{ github.repository }}

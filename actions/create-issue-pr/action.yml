@@ -3,8 +3,8 @@ description: |
   Issue Worker のエージェントが作業ツリーに残した編集を 1 コミットにまとめ、最新の base に rebase してブランチへ push して
   PR を作る。PR の文面はエージェントの構造化出力 (message / title / purpose / approach /
   verification / review_points) から取り、Issue は Closes で参照してマージで閉じる。
-  エージェントが unimplemented に挙げた実装しなかった要求は、後続 Issue として起こす。、変更が無ければ PR を作らず Issue に
-  理由をコメントする。ロジックとテストは create-issue-pr.sh / create-pr.sh と各 .bats を参照。
+  エージェントが unimplemented に挙げた実装しなかった要求は、親の sub-issue「残り作業」にコメントするか、PR の本文に書く。
+  変更が無ければ PR を作らず Issue に理由をコメントする。ロジックとテストは create-issue-pr.sh / create-pr.sh と各 .bats を参照。
 
 inputs:
   structured:
@@ -22,6 +22,10 @@ inputs:
     description: 対象 Issue 番号。PR から Closes で参照する
     required: false
     default: ""
+  close-when-done:
+    description: "'true' なら、エージェントがやることは残っていないと判断して変更なしで終えたとき、Issue を閉じる"
+    required: false
+    default: "false"
   labels:
     description: PR に付けるラベル (スペース区切り)
     required: false
@@ -60,9 +64,6 @@ outputs:
   pr-number:
     description: PR 番号。PR を作らなかったときは空
     value: ${{ steps.create.outputs.pr_number }}
-  follow-up-issue-url:
-    description: 実装しなかった要求を起こした後続 Issue の URL。起こさなかったときは空
-    value: ${{ steps.create.outputs.follow_up_issue_url }}
 
 runs:
   using: composite
@@ -75,6 +76,7 @@ runs:
         BRANCH: ${{ inputs.branch }}
         BASE: ${{ inputs.base }}
         ISSUE: ${{ inputs.issue-number }}
+        CLOSE_WHEN_DONE: ${{ inputs.close-when-done }}
         LABELS: ${{ inputs.labels }}
         DRAFT: ${{ inputs.draft }}
         START_SHA: ${{ inputs.start-sha }}

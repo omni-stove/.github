@@ -8,8 +8,15 @@ setup() {
   export GH_CMD="${ROOT}/gh"
   cat > "$GH_CMD" <<STUB
 #!/usr/bin/env bash
-cat "${ROOT}/issue.json"
+case "\$*" in
+  *collaborators/alice/*) echo write ;;
+  *collaborators/*) echo read ;;
+  api*comments*) jq -r "\${@: -1}" "${ROOT}/comments.json" ;;
+  api*/parent*) [ -z "\${NO_PARENT:-}" ] || exit 1; echo 3 ;;
+  *) cat "${ROOT}/issue.json" ;;
+esac
 STUB
+  echo '[]' > "${ROOT}/comments.json"
   chmod +x "$GH_CMD"
   issue '["bug"]'
   export SCOPE_LABEL_PREFIX="App:" SCOPE_DIR="apps"
@@ -168,4 +175,74 @@ out() {
   [ "$status" -eq 0 ]
   [ "$(out body)" = $'1 行目\n\n3 行目 `code`' ]
   [[ "$(out task)" == *$'<issue_body>\n1 行目\n\n3 行目 `code`\n</issue_body>'* ]]
+}
+
+# comment <login> <type> <body>
+comment() {
+  jq --arg l "$1" --arg t "$2" --arg b "$3" '. + [{user: {login: $l, type: $t}, html_url: "u\(length)", body: $b}]' \
+    "${ROOT}/comments.json" > "${ROOT}/c" && mv "${ROOT}/c" "${ROOT}/comments.json"
+}
+
+@test "adds comments by writers and the agent App only to the task" {
+  comment alice User $'書ける人\n2 行目'
+  comment mallory User '書けない人'
+  comment 'agent[bot]' Bot '自前の App'
+  comment 'other[bot]' Bot '他の App'
+  ISSUE_NUMBER=12 LABEL=bug APP_LOGIN='agent[bot]' run bash "$SCRIPT"
+  [ "$status" -eq 0 ]
+  [[ "$(out task)" == *$'<issue_comment author="alice" url="u0">\n書ける人\n2 行目\n</issue_comment>'* ]]
+  [[ "$(out task)" == *"自前の App"* ]]
+  [[ "$(out task)" != *"書けない人"* ]]
+  [[ "$(out task)" != *"他の App"* ]]
+  : > "$GITHUB_OUTPUT"
+  ISSUE_NUMBER=12 LABEL=bug run bash "$SCRIPT"
+  [[ "$(out task)" != *"自前の App"* ]]
+}
+
+@test "adds nothing to the task without comments" {
+  ISSUE_NUMBER=12 LABEL=bug run bash "$SCRIPT"
+  [[ "$(out task)" != *"Comments on the issue"* ]]
+}
+
+@test "drops the oldest comments over the limit and lists their urls" {
+  comment alice User '古いもの'
+  comment alice User 'new'
+  MAX_BYTES=5 ISSUE_NUMBER=12 LABEL=bug run bash "$SCRIPT"
+  [[ "$(out task)" == *"Omitted for length: u0"* ]]
+  [[ "$(out task)" == *new* ]]
+  [[ "$(out task)" != *"古いもの"* ]]
+}
+
+@test "fails when the comments or a permission cannot be read" {
+  comment alice User x
+  sed -i.bak 's/echo write/exit 1/' "$GH_CMD"
+  ISSUE_NUMBER=12 LABEL=bug run bash "$SCRIPT"
+  [ "$status" -ne 0 ]
+}
+
+@test "does not start the agent for a leftover sub-issue without comments" {
+  jq '.title = "残り作業"' "${ROOT}/issue.json" > "${ROOT}/i" && mv "${ROOT}/i" "${ROOT}/issue.json"
+  comment mallory User x
+  APP_LOGIN='agent[bot]' ISSUE_NUMBER=12 LABEL=bug run bash "$SCRIPT"
+  [ "$status" -eq 0 ]
+  [ -z "$(out mode)" ]
+  [ "$(out empty_leftover)" = true ]
+  [ -z "$(out task)" ]
+}
+
+@test "starts the agent for a leftover issue with comments, no parent or no APP_LOGIN, and for other titles" {
+  APP_LOGIN='agent[bot]' ISSUE_NUMBER=12 LABEL=bug run bash "$SCRIPT"
+  [ "$(out mode)" = fix ]
+  jq '.title = "残り作業"' "${ROOT}/issue.json" > "${ROOT}/i" && mv "${ROOT}/i" "${ROOT}/issue.json"
+  : > "$GITHUB_OUTPUT"
+  ISSUE_NUMBER=12 LABEL=bug run bash "$SCRIPT"
+  [ "$(out mode)" = fix ]
+  : > "$GITHUB_OUTPUT"
+  NO_PARENT=1 APP_LOGIN='agent[bot]' ISSUE_NUMBER=12 LABEL=bug run bash "$SCRIPT"
+  [ "$(out mode)" = fix ]
+  comment 'agent[bot]' Bot '- 配線'
+  : > "$GITHUB_OUTPUT"
+  APP_LOGIN='agent[bot]' ISSUE_NUMBER=12 LABEL=bug run bash "$SCRIPT"
+  [ "$(out mode)" = fix ]
+  [ -z "$(out empty_leftover)" ]
 }

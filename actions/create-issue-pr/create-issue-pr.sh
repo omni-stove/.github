@@ -10,10 +10,14 @@
 # 入力 (環境変数):
 #   STRUCTURED     - エージェントの structured_output (JSON 文字列)。.message/.title と
 #                    テンプレ節 (.purpose/.approach/.verification/.review_points) を使う。
-#                    .unimplemented が空でなければ、その残りを後続 Issue として起こす
+#                    .unimplemented が空でなければ、ISSUE の親の open な sub-issue「残り作業」にコメントする。
+#                    それが無いか、ISSUE 自身か、コメントできなければ PR の本文に足す。
+#                    .nothing_to_do は CLOSE_WHEN_DONE のときだけ使う
 #   BRANCH         - 作成する PR の head ブランチ名
 #   BASE           - PR の base ブランチ名
 #   ISSUE          - 対象 Issue 番号 (任意)。「目的」節の先頭に Closes で参照し、マージで閉じる
+#   CLOSE_WHEN_DONE - "true" なら、変更が無く .nothing_to_do が true のとき、理由をコメントして ISSUE を completed で
+#                    閉じる (任意)。.message が空か .unimplemented があれば閉じない
 #   LABELS         - PR に付けるラベル (スペース区切り、任意)
 #   DRAFT          - "true" なら draft PR にする (任意)
 #   START_SHA      - エージェント実行前の HEAD (任意)。エージェントが commit してしまった変更も拾う
@@ -22,8 +26,7 @@
 #   GH_TOKEN       - gh 認証用
 #   PUSH_TOKEN     - git の fetch / push に使うトークン (空なら既存の認証を使う。create-pr.sh に渡る)
 #   GH_CMD / CREATE_PR_CMD - テストで差し替える (既定: gh / 隣の create-pr.sh)
-# 出力 (GITHUB_OUTPUT があれば): pr_url / pr_number (PR を作らなかったときは空)、
-#   follow_up_issue_url (後続 Issue を起こさなかったときは空)
+# 出力 (GITHUB_OUTPUT があれば): pr_url / pr_number (PR を作らなかったときは空)
 set -euo pipefail
 
 : "${BRANCH:?BRANCH is required}"
@@ -43,6 +46,7 @@ approach="$(field approach)"
 verification="$(field verification)"
 review_points="$(field review_points)"
 unimplemented="$(field unimplemented)"
+nothing_to_do="$(field nothing_to_do)"
 
 # GitHub はコミットメッセージや PR 本文の close 系キーワードでも Issue を閉じる。対象 Issue 以外を
 # 閉じないよう、エージェントの文面からはキーワードを外して "#<番号>" だけ残す。
@@ -55,9 +59,11 @@ purpose="$(strip_closing_keywords "${purpose}")"
 approach="$(strip_closing_keywords "${approach}")"
 verification="$(strip_closing_keywords "${verification}")"
 review_points="$(strip_closing_keywords "${review_points}")"
+unimplemented="$(strip_closing_keywords "${unimplemented}")"
 
 # エージェントが途中で落ちたり、ツールを拒否され続けて理由も返さずに終えたりした run を、
 # PR も Issue のコメントも無い成功扱いにしないため、変更なしの判定前に覚えておく。
+reason="${message}"
 reason_given=true
 [ -n "${message}${title}" ] || reason_given=false
 agent_outcome="${AGENT_OUTCOME:-success}"
@@ -75,16 +81,22 @@ if [ -n "${START_SHA:-}" ] && [ "$(git rev-parse HEAD)" != "${START_SHA}" ]; the
   has_changes=true
 fi
 
-# PR が無いと Issue 側は無言になるので、理由を Issue にコメントして残す。コメントの失敗は成否に影響させない。
+# PR が無いと Issue 側は無言になるので、理由を Issue にコメントして残す。閉じないときは、コメントの失敗を成否に影響させない。
 if [ "$has_changes" = false ]; then
   echo "no changes to commit; skipping PR" >&2
   failed=false
+  close=false
   if [ "$agent_outcome" != "success" ]; then
     failed=true
     comment="エージェントが途中で失敗した (${agent_outcome}) ため、PR は作成していない。"
   elif [ "$reason_given" = false ]; then
     failed=true
     comment="エージェントはコードを変更せず、理由も返さずに終了したため、PR は作成していない。ツールの拒否などで作業できなかった可能性がある。"
+  elif [ "${CLOSE_WHEN_DONE:-}" = true ] && [ -n "${ISSUE:-}" ] && [ "$nothing_to_do" = true ] \
+    && [ -n "$reason" ] && [ -z "$unimplemented" ]; then
+    close=true
+    # 下の「変更せずに終了した」の書き出しは agent が判断カードにするので、閉じる Issue では使わない。
+    comment="やることが残っていないため、変更せずに閉じる。"$'\n\n'"> ${message//$'\n'/$'\n'> }"
   else
     comment="エージェントはコードを変更せずに終了したため、PR は作成していない。"$'\n\n'"> ${message//$'\n'/$'\n'> }"
   fi
@@ -92,18 +104,53 @@ if [ "$has_changes" = false ]; then
     if [ -n "${GITHUB_RUN_ID:-}" ]; then
       comment="${comment}"$'\n\n'"実行ログ: ${GITHUB_SERVER_URL:-https://github.com}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
     fi
-    "${GH_CMD}" issue comment "${ISSUE}" --body "${comment}" >/dev/null \
-      || echo "issue comment (no PR) failed (non-fatal)" >&2
+    if "${GH_CMD}" issue comment "${ISSUE}" --body "${comment}" >/dev/null; then
+      if [ "$close" = true ] && ! "${GH_CMD}" issue close "${ISSUE}" --reason completed >/dev/null; then
+        failed=true
+        comment="#${ISSUE} を閉じられなかった。"
+      fi
+    else
+      echo "issue comment (no PR) failed (non-fatal)" >&2
+      # 理由の無いまま閉じると、何を不要と判断したかを追えない。
+      if [ "$close" = true ]; then
+        failed=true
+        comment="#${ISSUE} に理由をコメントできなかったため、閉じていない。"
+      fi
+    fi
   fi
   output pr_url ""
   output pr_number ""
-  output follow_up_issue_url ""
   if [ "$failed" = true ]; then
     echo "::error::${comment}"
     exit 1
   fi
   exit 0
 fi
+
+unimplemented_section="## 実装しなかったこと"$'\n\n'"${unimplemented}"
+
+# ISSUE の親の open な sub-issue「残り作業」(planner-report/file.sh が作る) に、実装しなかった要求をコメントする。
+# コメントできなければ非ゼロを返す。本文を書き換えないのは、並行する Worker の追記を上書きしうるため。
+comment_leftover() {
+  local parent target
+  [ -n "${ISSUE:-}" ] || return 1
+  parent="$("${GH_CMD}" api "repos/{owner}/{repo}/issues/${ISSUE}/parent" --jq .number)" || return 1
+  target="$("${GH_CMD}" api --paginate "repos/{owner}/{repo}/issues/${parent}/sub_issues" \
+    --jq '.[] | select(.state == "open" and .title == "残り作業") | .number')" || return 1
+  target="${target%%$'\n'*}"
+  [ -n "$target" ] && [ "$target" != "$ISSUE" ] || return 1
+  "${GH_CMD}" issue comment "$target" --body "#${ISSUE} の要求のうち、${pr_url} で実装しなかったもの。
+
+${unimplemented}" >/dev/null
+}
+
+# 実装しなかった要求を PR の本文に足す。再実行では既にある PR に積むので、本文は作成時ではなくここで足す。
+append_to_pr() {
+  local current
+  current="$("${GH_CMD}" pr view "${pr_url}" --json body --jq .body)" || return 1
+  [[ "$current" != *"${unimplemented_section}"* ]] || return 0
+  "${GH_CMD}" pr edit "${pr_url}" --body "${current}"$'\n\n'"${unimplemented_section}" >/dev/null
+}
 
 # 途中で落ちたエージェントの編集は未完成かもしれないので、レビュー待ちにせず draft で出す。
 [ "$agent_outcome" = "success" ] || DRAFT=true
@@ -125,12 +172,10 @@ pr_url="$("${CREATE_PR_CMD}" "${BRANCH}" "${BASE}" "${message}" "${title}" "${bo
 output pr_url "${pr_url}"
 output pr_number "$(printf '%s' "${pr_url}" | grep -oE '/pull/[0-9]+' | grep -oE '[0-9]+' | head -1 || true)"
 
-# PR は対象 Issue を必ず閉じるので、実装しなかった要求はここで別 Issue にしないと追う先が無くなる。
-# ラベルを付けないのは、Issue Worker を勝手に再起動させず人が着手を決めるため。起票の失敗は成否に影響させない。
-follow_up_url=""
-if [ -n "${ISSUE:-}" ] && [ -n "${unimplemented}" ]; then
-  follow_up_body="#${ISSUE} の要求のうち、${pr_url} で実装しなかったもの。"$'\n\n'"${unimplemented}"
-  follow_up_url="$("${GH_CMD}" issue create --title "#${ISSUE} の残り: ${title}" --body "${follow_up_body}" | tail -n 1)" \
-    || { echo "follow-up issue creation failed (non-fatal)" >&2; follow_up_url=""; }
+# PR は対象 Issue を必ず閉じるので、実装しなかった要求をここで残さないと追う先が無くなる。
+if [ -n "${unimplemented}" ] && ! comment_leftover; then
+  append_to_pr || "${GH_CMD}" pr comment "${pr_url}" --body "${unimplemented_section}" >/dev/null || {
+    echo "::error::実装しなかったことをどこにも残せなかった: ${unimplemented//$'\n'/%0A}"
+    exit 1
+  }
 fi
-output follow_up_issue_url "${follow_up_url}"

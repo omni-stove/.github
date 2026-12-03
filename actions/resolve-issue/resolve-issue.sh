@@ -10,6 +10,9 @@
 #   implementation → implement    (agent-implement/issue-<n>)
 # それ以外のラベル、ALLOWED_USERS に無いユーザーが付けたラベル、閉じた Issue、prototype ラベルも
 # 付いた implementation は mode を空にして skip_reason を書く。
+# 「残り作業」というタイトルの sub-issue (planner-report/file.sh が作る) で、タスク文に入れるコメントが無いものも
+# mode を空にし、empty_leftover を true にする。閉じるのは呼び出し側。APP_LOGIN が空なら、記録を書いた bot を
+# 見分けられないので、この判定をしない。
 #
 # 入力 (環境変数):
 #   ISSUE_NUMBER       - 対象 Issue 番号
@@ -18,12 +21,13 @@
 #   SCOPE_DIR          - スコープのディレクトリ (例: "apps")。ラベル App:web → apps/web
 #   SENDER             - ラベルを付けたユーザーの login
 #   ALLOWED_USERS      - 起動を許すユーザーの login (カンマ区切り、大文字小文字は区別しない)。空なら誰でも
+#   APP_LOGIN          - 自前の agent App の bot login。そのコメントもタスク文に入れる (comments.sh)
 #   GH_TOKEN           - gh 認証用
 #   GH_CMD             - テストで gh を差し替える (既定: gh)
 #   GITHUB_OUTPUT      - 出力先
 # 出力 (GITHUB_OUTPUT):
 #   mode / skip_reason / number / title / body / url / branch / draft / pr_labels /
-#   scope_dir / scope_label / task
+#   scope_dir / scope_label / empty_leftover / task
 set -euo pipefail
 
 : "${ISSUE_NUMBER:?ISSUE_NUMBER is required}"
@@ -96,11 +100,18 @@ if [ -n "${SCOPE_LABEL_PREFIX:-}" ]; then
 fi
 
 title="$(jq -r '.title' <<<"$issue")"
+comments="$(bash "${SELF_DIR}/comments.sh" "$ISSUE_NUMBER")"
+if [ -n "${APP_LOGIN:-}" ] && [ "$title" = "残り作業" ] && [ -z "$comments" ] \
+  && "$GH_CMD" api "repos/{owner}/{repo}/issues/${ISSUE_NUMBER}/parent" --jq .number >/dev/null 2>&1; then
+  output empty_leftover true
+  skip "issue #${ISSUE_NUMBER} collected no leftovers"
+fi
 body="$(jq -r '.body // ""' <<<"$issue")"
 task="$(cat "${SELF_DIR}/prompts/${mode}.md")"
 task="${task//\{ISSUE\}/$ISSUE_NUMBER}"
 task="${task//\{TITLE\}/$title}"
 task="${task//\{BODY\}/$body}"
+[ -z "$comments" ] || task="${task}"$'\n\n'"${comments}"
 if [ -n "$scope_dir" ]; then
   task="${task}"$'\n\n'"Scope edits to \`${scope_dir}\`."
 fi

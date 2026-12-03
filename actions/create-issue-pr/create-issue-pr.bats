@@ -176,30 +176,99 @@ teardown() {
   grep -q -- '--draft' "$CALLS"
 }
 
-@test "opens a follow-up issue for unimplemented requirements" {
-  printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$@" >> "%s"\necho https://github.com/o/r/issues/900\n' "${ROOT}/gh-calls" > "$GH_CMD"
-  STRUCTURED='{"message":"m","title":"配線する","unimplemented":"- ネット対戦側の配線"}' \
-    BRANCH=b ISSUE=7 run bash "$SCRIPT"
+# leftover_gh <sub-issues JSON>: gh that serves the parent and its sub-issues and fails the commands matching $GH_FAIL
+leftover_gh() {
+  printf '%s' "$1" > "${ROOT}/subs"
+  cat > "$GH_CMD" <<STUB
+#!/usr/bin/env bash
+printf '%s\n' "gh \$*" >> "${ROOT}/gh-calls"
+[ -z "\${GH_FAIL:-}" ] || ! [[ "\$1 \$2" =~ \$GH_FAIL ]] || exit 1
+case "\$*" in
+  *issues/7/parent*) echo 3 ;;
+  *issues/3/sub_issues*) jq -r "\${@: -1}" "${ROOT}/subs" ;;
+  "pr view"*) echo 今の本文 ;;
+esac
+STUB
+}
+SUBS='[{"number":7,"state":"open","title":"a"},{"number":8,"state":"closed","title":"残り作業"},{"number":9,"state":"open","title":"残り作業"}]'
+UNDONE='{"message":"m","title":"t","unimplemented":"- fixes #5 の配線"}'
+
+@test "comments unimplemented requirements on the parent's open leftover issue" {
+  leftover_gh "$SUBS"
+  STRUCTURED="$UNDONE" BRANCH=b ISSUE=7 run bash "$SCRIPT"
   [ "$status" -eq 0 ]
-  grep -qx 'create' "${ROOT}/gh-calls"
-  grep -qx '#7 の残り: 配線する' "${ROOT}/gh-calls"
-  grep -q 'https://github.com/o/r/pull/777 で実装しなかったもの' "${ROOT}/gh-calls"
-  grep -qx -- '- ネット対戦側の配線' "${ROOT}/gh-calls"
-  grep -qx 'follow_up_issue_url=https://github.com/o/r/issues/900' "$GITHUB_OUTPUT"
+  grep -qx 'gh issue comment 9 --body #7 の要求のうち、https://github.com/o/r/pull/777 で実装しなかったもの。' "${ROOT}/gh-calls"
+  grep -qx -- '- #5 の配線' "${ROOT}/gh-calls"
+  ! grep -qE 'issue create|pr edit' "${ROOT}/gh-calls" || false
 }
 
-@test "does not open a follow-up issue when everything is implemented or the PR is skipped" {
+@test "appends to the PR body when there is no leftover issue, it is the issue itself, or the comment fails" {
+  for subs in '[{"number":9,"state":"closed","title":"残り作業"}]' '[{"number":7,"state":"open","title":"残り作業"}]'; do
+    rm -f "${ROOT}/gh-calls"
+    leftover_gh "$subs"
+    STRUCTURED="$UNDONE" BRANCH=b ISSUE=7 run bash "$SCRIPT"
+    [ "$status" -eq 0 ]
+    grep -qx 'gh pr edit https://github.com/o/r/pull/777 --body 今の本文' "${ROOT}/gh-calls"
+    grep -qx '## 実装しなかったこと' "${ROOT}/gh-calls"
+    ! grep -q 'issue comment' "${ROOT}/gh-calls" || false
+  done
+  for fail in '^issue comment' '^api'; do
+    rm -f "${ROOT}/gh-calls"
+    leftover_gh "$SUBS"
+    GH_FAIL="$fail" STRUCTURED="$UNDONE" BRANCH=b ISSUE=7 run bash "$SCRIPT"
+    [ "$status" -eq 0 ]
+    grep -q 'gh pr edit' "${ROOT}/gh-calls"
+  done
+}
+
+@test "falls back to a PR comment, and fails when nothing can be written" {
+  leftover_gh '[]'
+  GH_FAIL='^pr edit' STRUCTURED="$UNDONE" BRANCH=b ISSUE=7 run bash "$SCRIPT"
+  [ "$status" -eq 0 ]
+  grep -q 'gh pr comment https://github.com/o/r/pull/777' "${ROOT}/gh-calls"
+  GH_FAIL='.' STRUCTURED="$UNDONE" BRANCH=b ISSUE=7 run bash "$SCRIPT"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"#5 の配線"* ]]
+  grep -qx 'pr_number=777' "$GITHUB_OUTPUT"
+}
+
+@test "writes nothing extra when everything is implemented" {
   STRUCTURED='{"message":"m","title":"t","unimplemented":""}' BRANCH=b ISSUE=7 run bash "$SCRIPT"
   [ "$status" -eq 0 ]
   [ ! -e "${ROOT}/gh-calls" ]
-  echo 0 > "$DIRTY"
-  STRUCTURED='{"message":"m","title":"t","unimplemented":"- x"}' BRANCH=b ISSUE=7 run bash "$SCRIPT"
-  ! grep -qx 'create' "${ROOT}/gh-calls"
 }
 
-@test "does not fail when opening the follow-up issue fails" {
-  printf '#!/usr/bin/env bash\nexit 1\n' > "$GH_CMD"
-  STRUCTURED='{"message":"m","title":"t","unimplemented":"- x"}' BRANCH=b ISSUE=7 run bash "$SCRIPT"
+DONE='{"message":"解消済み","nothing_to_do":true,"unimplemented":""}'
+
+@test "closes the issue as completed with the reason when nothing is left to do" {
+  echo 0 > "$DIRTY"
+  leftover_gh '[]'
+  CLOSE_WHEN_DONE=true STRUCTURED="$DONE" BRANCH=b ISSUE=7 run bash "$SCRIPT"
   [ "$status" -eq 0 ]
-  grep -qx 'follow_up_issue_url=' "$GITHUB_OUTPUT"
+  grep -qx 'gh issue comment 7 --body やることが残っていないため、変更せずに閉じる。' "${ROOT}/gh-calls"
+  grep -qx '> 解消済み' "${ROOT}/gh-calls"
+  grep -qx 'gh issue close 7 --reason completed' "${ROOT}/gh-calls"
+}
+
+@test "keeps the issue open unless the mode, outcome, reason and items all allow closing" {
+  echo 0 > "$DIRTY"
+  leftover_gh '[]'
+  STRUCTURED="$DONE" BRANCH=b ISSUE=7 run bash "$SCRIPT"
+  CLOSE_WHEN_DONE=true AGENT_OUTCOME=failure STRUCTURED="$DONE" BRANCH=b ISSUE=7 run bash "$SCRIPT"
+  for s in '{"message":"m","nothing_to_do":false}' '{"title":"t","nothing_to_do":true}' '{"message":"m","nothing_to_do":true,"unimplemented":"- x"}'; do
+    CLOSE_WHEN_DONE=true STRUCTURED="$s" BRANCH=b ISSUE=7 run bash "$SCRIPT"
+    [ "$status" -eq 0 ]
+  done
+  [ "$(grep -c 'エージェントはコードを変更せずに終了した' "${ROOT}/gh-calls")" -eq 4 ]
+  ! grep -q 'issue close' "${ROOT}/gh-calls" || false
+}
+
+@test "does not close an issue whose reason could not be commented, and fails when closing fails" {
+  echo 0 > "$DIRTY"
+  leftover_gh '[]'
+  GH_FAIL='^issue comment' CLOSE_WHEN_DONE=true STRUCTURED="$DONE" BRANCH=b ISSUE=7 run bash "$SCRIPT"
+  [ "$status" -eq 1 ]
+  ! grep -q 'issue close' "${ROOT}/gh-calls" || false
+  GH_FAIL='^issue close' CLOSE_WHEN_DONE=true STRUCTURED="$DONE" BRANCH=b ISSUE=7 run bash "$SCRIPT"
+  [ "$status" -eq 1 ]
 }
