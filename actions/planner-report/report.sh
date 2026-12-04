@@ -3,6 +3,7 @@
 # actions/planner-report から呼ばれる。
 #
 # コメントの末尾に結果の JSON を置き、次の planner はそれを前回の結果として読む (actions/planner-context)。
+# 起票したときのコメントは一文と JSON だけにする。分割は sub-issue と blocked by、目的と完了条件は親 Issue の本文が示すため。
 #
 # 入力 (環境変数):
 #   ISSUE_NUMBER          - planning ラベルが付いた Issue
@@ -71,25 +72,24 @@ if [ "$status" = succeeded ] && jq -e '.questions == []' >/dev/null <<<"$result"
 fi
 
 if [ "$status" = succeeded ]; then
-  summary="$(jq -r '
-    "## 計画\n\n\(.goal)\n\n**完了条件**: \(.done_when)\n",
-    "| key | label | title | 変更ファイル | blocked by |",
-    "| --- | --- | --- | --- | --- |",
-    (.issues[] | "| \(.key) | \(.label)\(if .existing_issue then " (#\(.existing_issue))" else "" end) | \(.title) | \(.files | map("`\(.)`") | join("<br>")) | \(.blocked_by | join(", ")) |"),
-    (if (.questions | length) > 0 then
-      "\n## 未決の点\n",
-      (.questions[] | . as $q | "- **\(.id)**: \(.question)", (.options[] | "  - `\(.id)` \(.label)\(if .id == $q.recommended then " (推奨)" else "" end): \(.description)"))
-    else empty end),
-    (if (.decisions | length) > 0 then "\n## 決めたこと\n", (.decisions[] | (if .reason == "" then "" else " (" + .reason + ")" end) as $why | "- \(.decision)\($why)") else empty end),
-    (if (.constraints | length) > 0 then "\n## 前提にした制約\n", (.constraints[] | "- \(.)") else empty end)
-  ' <<<"$result")"
+  if [ "$filed" != null ]; then
+    summary="未決の点が無いので起票した。"
+  else
+    summary="$(jq -r '
+      "## 計画\n\n\(.goal)\n\n**完了条件**: \(.done_when)\n",
+      "| key | label | title | 変更ファイル | blocked by |",
+      "| --- | --- | --- | --- | --- |",
+      (.issues[] | "| \(.key) | \(.label)\(if .existing_issue then " (#\(.existing_issue))" else "" end) | \(.title) | \(.files | map("`\(.)`") | join("<br>")) | \(.blocked_by | join(", ")) |"),
+      (if (.questions | length) > 0 then
+        "\n## 未決の点\n",
+        (.questions[] | . as $q | "- **\(.id)**: \(.question)", (.options[] | "  - `\(.id)` \(.label)\(if .id == $q.recommended then " (推奨)" else "" end): \(.description)"))
+      else empty end),
+      (if (.decisions | length) > 0 then "\n## 決めたこと\n", (.decisions[] | (if .reason == "" then "" else " (" + .reason + ")" end) as $why | "- \(.decision)\($why)") else empty end)
+    ' <<<"$result")"
+    [ -z "$filing_note" ] || summary+=$'\n\n'"${filing_note}"
+  fi
   if [ "$truncated" != '[]' ]; then
     summary+=$'\n\n'"$(jq -r '"## 渡しきれなかった判断材料\n", (.[] | "- \(.title) (\(.bytes) バイト): \(if .action == "truncated" then "先頭だけ渡した" else "渡していない" end)")' <<<"$truncated")"
-  fi
-  if [ "$filed" != null ]; then
-    summary+=$'\n\n'"$(jq -r '"## 起票した Issue\n", "- 親: \(.parent.url)", (.issues[] | "- \(.key): \(.url)")' <<<"$filed")"
-  elif [ -n "$filing_note" ]; then
-    summary+=$'\n\n'"${filing_note}"
   fi
   json="$(jq . <<<"$result")"
   body="${summary}"$'\n\n'"<details><summary>結果の JSON</summary>"$'\n\n```json\n'"${json}"$'\n```\n\n</details>\n\n'"${MARKER}"

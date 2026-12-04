@@ -34,7 +34,7 @@ STUB
   chmod +x "$BATS_TEST_TMPDIR/gh"
   export GH_CMD="$BATS_TEST_TMPDIR/gh" ISSUE_NUMBER=7 TRIGGER_LABEL=planning
   BASE='{"title": "通知を足す", "goal": "通知設定を作る", "done_when": "切り替えられる", "questions": [],
-    "decisions": [{"decision": "DB に持つ", "reason": "", "question_id": "q-db"}], "constraints": ["Node 24"],
+    "decisions": [{"decision": "DB に持つ", "reason": "", "question_id": "q-db"}],
     "investigation": {"read_files": [], "changed_files": [], "notes": ""}}'
 }
 
@@ -73,7 +73,7 @@ base を見る --label implementation' "$CALLS"
   grep -qxF 'gh api --method POST repos/{owner}/{repo}/issues/7/sub_issues -F sub_issue_id=2200' "$CALLS"
   [ "$(jq -c '[.parent.number, (.issues | map([.key, .number]))]' <<<"$output")" = '[7,[["base",20],["fix",21],["ui",3],["残り作業",22],["check",23]]]' ]
   grep -qxF '通知設定を作る' "$STATE/new-body"
-  ! grep -qE '決めたこと|前提にした制約|ui の題' "$STATE/new-body"
+  ! grep -qE '決めたこと|ui の題' "$STATE/new-body"
   grep -qxF 'gh issue edit 7 --remove-label planning' "$CALLS"
   grep -qF 'gh issue edit 7 --title 通知を足す --body ' "$CALLS"
 }
@@ -95,13 +95,12 @@ base を見る --label implementation' "$CALLS"
   ! grep -qF -- '--assignee' "$CALLS"
 }
 
-@test "1 件だけなら子を作らず、親の本文に目的とやることを足して起動ラベルを外してからラベルを付ける" {
+@test "1 件だけなら子を作らず、親の本文を目的とやることにして起動ラベルを外してからラベルを付ける" {
   export RESULT="$(jq -c --argjson i "[$(item only bug '[]')]" '.issues = $i' <<<"$BASE")"
   run bash "$SCRIPT"
   [ "$status" -eq 0 ]
   ! grep -q 'issue create' "$CALLS"
-  [ "$(head -n 1 "$STATE/new-body")" = '通知を足したい' ]
-  grep -qxF '<!-- planner-plan -->' "$STATE/new-body"
+  [ "$(head -n 1 "$STATE/new-body")" = '## 目的' ]
   ! grep -qF 'DB に持つ' "$STATE/new-body"
   grep -qxF 'only をする' "$STATE/new-body"
   grep -qF 'gh issue edit 7 --title 通知を足す --body ' "$CALLS"
@@ -110,13 +109,13 @@ base を見る --label implementation' "$CALLS"
   [ "$(jq -c .issues <<<"$output")" = '[]' ]
 }
 
-@test "前回の計画の節は置き換える" {
-  printf '通知を足したい\n\n<!-- planner-plan -->\n## 目的\n古い' > "$STATE/body"
+@test "依頼の原文と前回の計画は残さず、本文を今回の計画に置き換える" {
+  printf '通知を足したい\n\n## 目的\n古い' > "$STATE/body"
   export RESULT="$(jq -c --argjson i "[$(item only implementation '[]')]" '.issues = $i' <<<"$BASE")"
   run bash "$SCRIPT"
   [ "$status" -eq 0 ]
-  ! grep -qF '古い' "$STATE/new-body"
-  [ "$(grep -c 'planner-plan' "$STATE/new-body")" -eq 1 ]
+  ! grep -qE '通知を足したい|古い' "$STATE/new-body"
+  [ "$(grep -c '^## 目的$' "$STATE/new-body")" -eq 1 ]
 }
 
 @test "未決の点が残っている・既に sub-issue がある・Worker のラベルが付いているなら起票しない" {

@@ -42,7 +42,6 @@ STUB
  ],
  "questions": [{"id": "q-screen", "question": "既存の画面は？", "options": [{"id": "a", "label": "置き換える", "description": "d"}, {"id": "b", "label": "残す", "description": "d"}], "recommended": "a"}],
  "decisions": [{"decision": "設定は DB に持つ", "reason": "既存に倣う", "question_id": null}],
- "constraints": ["Node 24"],
  "investigation": {"read_files": ["src/ui.tsx"], "changed_files": [{"path": "src/ui.tsx", "reason": "画面"}], "notes": "n"}}
 JSON
 )"
@@ -121,7 +120,7 @@ JSON
   ! grep -qF '起票' "$BODY"
 }
 
-@test "未決の点が無ければ agent App のトークンで起票し、作った Issue をコメントと webhook で返す" {
+@test "未決の点が無ければ agent App のトークンで起票し、コメントは一文と JSON だけにし、作った Issue は webhook で返す" {
   cat > "$BATS_TEST_TMPDIR/file-gh" <<STUB
 #!/usr/bin/env bash
 echo "file-gh GH_TOKEN=\$GH_TOKEN \$1 \$2" >> "$CALLS"
@@ -139,7 +138,9 @@ STUB
   [ "$status" -eq 0 ]
   grep -qF 'file-gh GH_TOKEN=app issue edit' "$CALLS"
   [ "$(jq -c '.filed.parent' "$PAYLOAD")" = '{"number":7,"url":"https://github.com/o/r/issues/7"}' ]
-  grep -qF -- '- 親: https://github.com/o/r/issues/7' "$BODY"
+  grep -qxF '未決の点が無いので起票した。' "$BODY"
+  ! grep -qE '^## |^\| ' "$BODY"
+  [ "$(tail -n 1 "$BODY")" = '<!-- planner-result -->' ]
 }
 
 @test "agent App のトークンが無ければ起票せずにそう書く" {

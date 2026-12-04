@@ -12,7 +12,6 @@
     "issues",
     "questions",
     "decisions",
-    "constraints",
     "investigation"
   ],
   "properties": {
@@ -22,11 +21,11 @@
     },
     "goal": {
       "type": "string",
-      "description": "依頼をどう解釈したか。親 Issue の本文の冒頭になる。"
+      "description": "依頼をどう解釈したか。何が出来上がるかを 1〜3 文で書く。親 Issue の本文の冒頭になる。質問への回答の経緯、既存のコードの説明、置き場所や方式の決めごとは書かない (decisions と investigation.notes が持つ)。"
     },
     "done_when": {
       "type": "string",
-      "description": "依頼が完了したと言える条件。"
+      "description": "依頼が完了したと言える、外から確かめられる条件。各 issues[].task の言い直しや、型・ファイルの一覧にはしない。"
     },
     "issues": {
       "type": "array",
@@ -151,7 +150,7 @@
     },
     "decisions": {
       "type": "array",
-      "description": "決めたこと。ユーザーの回答と、自分で決めた分かれ道の両方。",
+      "description": "決めたこと。ユーザーの回答と、自分で決めた分かれ道の両方。1 件の Issue の中だけで済む決めごとはその task に書き、ここには分け方や複数の Issue にまたがるものだけを置く。",
       "items": {
         "type": "object",
         "additionalProperties": false,
@@ -176,13 +175,6 @@
           }
         }
       }
-    },
-    "constraints": {
-      "type": "array",
-      "items": {
-        "type": "string"
-      },
-      "description": "前提にした制約 (コード・資料・依頼から読み取ったもの)。"
     },
     "investigation": {
       "type": "object",
