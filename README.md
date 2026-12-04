@@ -6,32 +6,43 @@ omni-stove の共通 GitHub Actions (reusable workflow と composite action)。
 
 ## 全体の流れ
 
+破線の六角形は、有効にしたリポジトリだけで動く。
+
 ```mermaid
 flowchart TD
-    A[Issue を書く] -->|planning ラベル| P[Planner が計画を立てる]
+    A[Issue を書く] -->|planning ラベル| P{{Planner が計画を立てる}}
     P -->|未決の点あり| Q[Issue に質問をコメント<br/>人が答える]
     Q --> P
     P -->|未決の点なし| S[sub-issue を起票]
     A -->|Issue Worker のラベル| W
-    S --> W[Issue Worker が実装して PR を作る]
+    S --> W{{Issue Worker が実装して PR を作る}}
+
+    subgraph CI
+        T[lint / test]
+        R{{Code Review}}
+    end
 
     H[人が PR を作る] --> CI
-    W --> CI[CI: lint / test と Code Review]
+    W --> CI
     CI --> G{CI Gate}
-    G -->|通過| AP[approve → マージ]
-    G -->|失敗・指摘あり| F[エージェントが自動修正して push]
+    G -->|通過| AP[approve]
+    G -->|失敗・指摘あり| F{{エージェントが自動修正して push}}
     F --> CI
 
     C[コンフリクトした PR] -->|fix-request を依頼<br/>人 or agent| F
 
-    AP --> CL[Issue がクローズされる]
-    CL --> U[Unblock: その Issue を待っていた<br/>sub-issue に着手ラベルを付ける]
+    AP --> M[人がマージ]
+    AP --> AM{{自動マージ}}
+    M --> CL[Issue がクローズされる]
+    AM --> CL
+    CL --> U{{Unblock: その Issue を待っていた<br/>sub-issue に着手ラベルを付ける}}
     U --> W
 
     E[hotfix / revert ラベル] -.->|CI を素通しして approve| AP
-```
 
-approve の後に自動でマージするのは `run-merge` を有効にしたリポジトリだけ。
+    classDef optional stroke-dasharray: 5 5
+    class P,W,R,F,AM,U optional
+```
 
 ## 導入
 
