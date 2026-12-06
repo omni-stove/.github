@@ -75,6 +75,10 @@ on:
         description: 修正指示に追記する文
         type: string
         default: ""
+      fix-max-consecutive:
+        description: 人間のコミットを挟まずに自動修正を続ける上限
+        type: string
+        default: "3"
       fix-opt-out-path:
         description: レビュー指摘の自動修正を止めるユーザーを列挙したファイル (既定ブランチから読む)
         type: string
@@ -375,6 +379,7 @@ jobs:
       model: ${{ inputs.fix-model }}
       allowed-bots: ${{ inputs.fix-allowed-bots }}
       instructions: ${{ inputs.fix-instructions }}
+      max-consecutive: ${{ inputs.fix-max-consecutive }}
     secrets: inherit
 
   merge:
