@@ -399,6 +399,8 @@ jobs:
           private-key: ${{ secrets.AGENT_GH_APP_PRIVATE_KEY }}
 
       # --match-head-commit で、判定した commit の後に push された PR をマージしない (その push の CI に任せる)。
+      # 同じ repo の別 PR が同時にマージされると "Base branch was modified" で断られるので、そのときだけ間を置いてやり直す。
+      # ほかの失敗 (競合や head の更新) はやり直しても通らないので、そのまま落とす。
       - name: Merge
         env:
           GH_TOKEN: ${{ steps.app.outputs.token }}
@@ -412,4 +414,14 @@ jobs:
             merge | squash | rebase) ;;
             *) echo "::error::merge-method は merge / squash / rebase (got: ${MERGE_METHOD})"; exit 1 ;;
           esac
-          gh pr merge "$PR_NUMBER" --repo "$REPO" "--${MERGE_METHOD}" --delete-branch --match-head-commit "$HEAD_SHA"
+          for attempt in 1 2 3 4 5; do
+            if out=$(gh pr merge "$PR_NUMBER" --repo "$REPO" "--${MERGE_METHOD}" --delete-branch --match-head-commit "$HEAD_SHA" 2>&1); then
+              printf '%s\n' "$out"
+              exit 0
+            fi
+            printf '%s\n' "$out" >&2
+            if ! grep -q "Base branch was modified" <<<"$out" || [ "$attempt" -eq 5 ]; then
+              exit 1
+            fi
+            sleep $((attempt * 10))
+          done
