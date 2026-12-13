@@ -118,7 +118,9 @@ Organization の Settings → Secrets and variables → Actions → New organiza
 | `AGENT_GH_APP_ID` / `AGENT_GH_APP_PRIVATE_KEY` | agent App の App ID / PEM。無いと自動修正・自動マージ・Unblock・Planner の起票は動かない |
 | `CLOUDFLARE_API_TOKEN` | Cloudflare Worker のデプロイ |
 | `AGENT_API_TOKEN` | Planner が agent の API を読むときの Bearer token (`agent-api-url` を渡すとき) |
-| `AGENT_WEBHOOK_SECRET` | Planner が webhook に送る本文の HMAC-SHA256 の鍵 (`webhook-url` を渡すとき) |
+| `AGENT_WEBHOOK_SECRET` | Planner と Proposer が webhook に送る本文の HMAC-SHA256 の鍵 (Planner は `webhook-url` を渡すとき) |
+
+Proposer は variable `AGENT_ORIGIN` (agent のオリジン) も使う。caller が `${{ vars.AGENT_ORIGIN }}/webhooks/proposals` に結果を返す。
 
 ### ラベルと必須チェック
 
@@ -157,6 +159,10 @@ Lint / Test / Review の個別ジョブは登録しない (スキップ時に pe
   行う。lint / test のどのジョブも、依存を入れた直後に同じ仕上げを掛けて `actions/regen-diff` を呼び、それから検査する。
   差分は CI Gate が PR にコミットするので、整形の違反では CI は落ちない。仕上げたコミットの CI は前の run の結果を
   引き継ぎ、依存を入れ直さない (`permissions` に `actions: read` が要る)。書き方は `ci.yml` のヘッダー。
+- **Proposer** (`--proposer` で入る): agent が GitHub API で `proposer.yml` を dispatch すると、エージェントがコード・
+  `docs/design-decisions.md` (non-goals)・過去の `proposal` Issue を読んで改善提案を 0〜3 件作り、agent の webhook に返す
+  (本文は `schemas/proposer-webhook.schema.json`)。Issue は agent が立てる。repo ごとの提案の方針は `.github/proposer.md` に書く
+  (workflow ファイルと違い、agent の worker が普通の PR で直せる)。agent のトークンに **Actions: Read and write** が要る。
 - **Planner**: install.sh はまだ入れないので、`planner.yml` のヘッダーの呼び出し workflow を書き、
   `gh label create planning` でラベルを作る。
 

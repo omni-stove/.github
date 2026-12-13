@@ -17,6 +17,8 @@ case "$*" in
   *"repo view --json defaultBranchRef"*) echo "${GH_DEFAULT_BRANCH:-main}" ;;
   *"secret list --org"*) printf '%s\n' ${GH_ORG_SECRETS:-} ;;
   *"secret list"*) printf '%s\n' ${GH_REPO_SECRETS:-} ;;
+  *"variable list --org"*) ;;
+  *"variable list"*) printf '%s\n' ${GH_VARIABLES:-} ;;
   *"label create"*) exit "${GH_LABEL_STATUS:-0}" ;;
   *"--method POST"*|*"--method PUT"*) cat > "$GH_LOG.body"; exit "${GH_API_STATUS:-0}" ;;
   *"rulesets --jq"*) printf '%s\n' "${GH_RULESET_ID:-}" ;;
@@ -695,4 +697,41 @@ YAML
   ! grep -q "regen-command" .github/workflows/ci.yml
   [[ "$output" == *"todo	regen-command ('pnpm install --lockfile-only --no-frozen-lockfile && pnpm generate') は使われなくなった"* ]]
   [ "$(grep -c "regen-command (" <<<"$output")" -eq 1 ]
+}
+
+@test "--proposer writes proposer.yml dispatched by the agent with its webhook, label and secrets, keeping edited with: values" {
+  GH_VISIBILITY=PUBLIC run bash "$SCRIPT" --proposer --ref v1
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"created	.github/workflows/proposer.yml"* ]]
+  grep -qx "    uses: omni-stove/.github/.github/workflows/proposer.yml@v1" .github/workflows/proposer.yml
+  grep -qx "  workflow_dispatch:" .github/workflows/proposer.yml
+  grep -qxF '      webhook-url: ${{ vars.AGENT_ORIGIN }}/webhooks/proposals' .github/workflows/proposer.yml
+  grep -qx '      provider: "claude"' .github/workflows/proposer.yml
+  ! grep -q "allowed-bots" .github/workflows/proposer.yml
+  ! grep -q "instructions-file" .github/workflows/proposer.yml
+  grep -qx "    secrets: inherit" .github/workflows/proposer.yml
+  grep -q "label create proposal --color d4c5f9" "$GH_LOG"
+  [[ "$output" == *"todo	gh secret set CLAUDE_CODE_OAUTH_TOKEN"* ]]
+  [[ "$output" == *"todo	gh secret set AGENT_WEBHOOK_SECRET"* ]]
+  [[ "$output" == *"todo	gh variable set AGENT_ORIGIN"* ]]
+  awk '$0 == "      provider: \"claude\"" { print; print "      max-proposals: 1"; print "      allowed-bots: \"agent[bot]\""; next } 1' \
+    .github/workflows/proposer.yml > proposer.tmp && mv proposer.tmp .github/workflows/proposer.yml
+  run bash "$SCRIPT" --ref v2 --provider codex
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"updated	.github/workflows/proposer.yml"* ]]
+  grep -qx "    uses: omni-stove/.github/.github/workflows/proposer.yml@v2" .github/workflows/proposer.yml
+  grep -qx '      provider: "codex"' .github/workflows/proposer.yml
+  grep -qx '      max-proposals: 1' .github/workflows/proposer.yml
+  grep -qx '      allowed-bots: "agent\[bot\]"' .github/workflows/proposer.yml
+}
+
+@test "--proposer finds the webhook secret and AGENT_ORIGIN when set, and without --proposer writes nothing" {
+  run bash "$SCRIPT"
+  [ ! -e .github/workflows/proposer.yml ]
+  ! grep -q "label create proposal" "$GH_LOG"
+  GH_REPO_SECRETS="CLAUDE_CODE_OAUTH_TOKEN AGENT_WEBHOOK_SECRET" GH_VARIABLES=AGENT_ORIGIN run bash "$SCRIPT" --proposer
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"secret	AGENT_WEBHOOK_SECRET"* ]]
+  [[ "$output" == *"variable	AGENT_ORIGIN"* ]]
+  [[ "$output" != *"todo	gh variable set AGENT_ORIGIN"* ]]
 }

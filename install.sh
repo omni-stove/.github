@@ -9,6 +9,7 @@ PROVIDER=""
 AUTO_MERGE=""
 ISSUE_WORKER=false
 UNBLOCK=false
+PROPOSER=false
 FORCE=false
 RULESET=false
 LABELS=true
@@ -30,6 +31,7 @@ usage: install.sh [options]
                        以前の auto-merge.yml (approve を契機にマージ) があれば消してこれに移す
   --issue-worker       issue-worker.yml (Issue にラベルを付けるとエージェントが PR を作る) も入れ、prototype / implementation / security ラベルを作る (既にあれば指定しなくても更新する)
   --unblock            unblock.yml (Issue が閉じたら、それを待っていた sub-issue に Issue Worker のラベルを付ける) も入れる (既にあれば指定しなくても更新する)
+  --proposer           proposer.yml (agent が dispatch すると、エージェントが改善提案を作って agent の webhook に返す) も入れ、proposal ラベルを作る (既にあれば指定しなくても更新する)
   --ruleset            既定ブランチに "ci / CI Gate" を必須チェックにする ruleset "CI Gate" を作る (同名があれば更新。gh と admin 権限が必要)
   --ref <ref>          omni-stove/.github の参照 (既定: 既存 workflow の参照、無ければ main)
   --force              既存の設定を引き継がず検出結果から書き直す (install.sh 以外が作ったファイルも上書きする)
@@ -46,6 +48,7 @@ while [ $# -gt 0 ]; do
 		--auto-merge) AUTO_MERGE=true; shift ;;
 		--issue-worker) ISSUE_WORKER=true; shift ;;
 		--unblock) UNBLOCK=true; shift ;;
+		--proposer) PROPOSER=true; shift ;;
 		--ruleset) RULESET=true; shift ;;
 		--ref) REF="${2:?--ref には参照を指定する}"; shift 2 ;;
 		--force) FORCE=true; shift ;;
@@ -233,11 +236,13 @@ EXISTING_ISSUE_WORKER="$(existing_ours .github/workflows/issue-worker.yml)"
 [ -z "$EXISTING_AUTO_MERGE" ] || AUTO_MERGE=true
 EXISTING_UNBLOCK="$(existing_ours .github/workflows/unblock.yml)"
 EXISTING_FIX_REQUEST="$(existing_ours .github/workflows/fix-request.yml)"
+EXISTING_PROPOSER="$(existing_ours .github/workflows/proposer.yml)"
 [ ! -e .github/workflows/issue-worker.yml ] || ISSUE_WORKER=true
 [ ! -e .github/workflows/unblock.yml ] || UNBLOCK=true
+[ ! -e .github/workflows/proposer.yml ] || PROPOSER=true
 
 if [ -z "$REF" ]; then
-	for f in "$EXISTING_CI" "$EXISTING_HOTFIX" "$EXISTING_AUTO_MERGE" "$EXISTING_ISSUE_WORKER" "$EXISTING_UNBLOCK" "$EXISTING_FIX_REQUEST"; do
+	for f in "$EXISTING_CI" "$EXISTING_HOTFIX" "$EXISTING_AUTO_MERGE" "$EXISTING_ISSUE_WORKER" "$EXISTING_UNBLOCK" "$EXISTING_FIX_REQUEST" "$EXISTING_PROPOSER"; do
 		[ -n "$f" ] || continue
 		REF="$(existing_ref "$f")"
 		[ -z "$REF" ] || break
@@ -673,6 +678,30 @@ $(with_block "$EXISTING_FIX_REQUEST" "" \
 EOF
 fi
 
+if [ "$PROPOSER" = true ]; then
+	# Unlike the label-triggered callers, a public repo keeps bots allowed: only a writer can dispatch, and the agent
+	# dispatches as its App.
+	write_file .github/workflows/proposer.yml <<EOF
+name: Proposer
+
+on:
+  workflow_dispatch:
+
+jobs:
+  propose:
+    uses: ${ORG_REPO}/.github/workflows/proposer.yml@${REF}
+    permissions:
+      contents: read
+      issues: read
+    with:
+$(with_block "$EXISTING_PROPOSER" "" \
+	'webhook-url=${{ vars.AGENT_ORIGIN }}/webhooks/proposals' \
+	"provider=\"${PROVIDER}\"" \
+	"allowed-bots=$(pick "$EXISTING_PROPOSER" allowed-bots "")")
+    secrets: inherit
+EOF
+fi
+
 create_label() {
 	gh label create "$1" --color "$2" --description "$3" --force >/dev/null 2>&1 && say label "$1" || say warning "ラベル $1 を作れなかった"
 }
@@ -691,9 +720,11 @@ if [ "$LABELS" = true ]; then
 			create_label implementation 0e8a16 "Issue Worker: 本実装の PR を作る"
 			create_label security e11d21 "Issue Worker: 指摘箇所だけ直す修正 PR を作る"
 		fi
+		[ "$PROPOSER" != true ] || create_label proposal d4c5f9 "Proposer: agent が立てた改善提案"
 	else
 		todo "gh auth login してから: gh label create hotfix --color b60205 && gh label create revert --color 5319e7"
 		[ "$ISSUE_WORKER" != true ] || todo "gh auth login してから: gh label create prototype --color fbca04 && gh label create implementation --color 0e8a16 && gh label create security --color e11d21"
+		[ "$PROPOSER" != true ] || todo "gh auth login してから: gh label create proposal --color d4c5f9"
 	fi
 fi
 
@@ -701,7 +732,7 @@ if [ "$GH_OK" = true ]; then
 	owner="${REPO%%/*}"
 	secrets="$( { gh secret list --json name -q '.[].name' 2>/dev/null; gh secret list --org "$owner" --json name -q '.[].name' 2>/dev/null; } | sort -u || true)"
 	has_secret() { printf '%s\n' "$secrets" | grep -qx "$1"; }
-	if [ "$REVIEW" = true ] || [ "$ISSUE_WORKER" = true ] || [ "$FIX" = true ]; then
+	if [ "$REVIEW" = true ] || [ "$ISSUE_WORKER" = true ] || [ "$FIX" = true ] || [ "$PROPOSER" = true ]; then
 		if [ "$PROVIDER" = codex ]; then
 			has_secret OPENAI_API_KEY && say secret "OPENAI_API_KEY" || todo "gh secret set OPENAI_API_KEY (organization secret でもよい)"
 		else
@@ -717,6 +748,13 @@ if [ "$GH_OK" = true ]; then
 		{ has_secret AGENT_GH_APP_ID && has_secret AGENT_GH_APP_PRIVATE_KEY; } && say secret "AGENT_GH_APP_ID / AGENT_GH_APP_PRIVATE_KEY" \
 			|| todo "PR を作り自動修正を push する agent 用 GitHub App (reviewer とは別) の AGENT_GH_APP_ID / AGENT_GH_APP_PRIVATE_KEY を secrets に置く (無いと Issue Worker の PR で CI が起動せず、自動修正も自動マージも Unblock も動かない): https://github.com/${ORG_REPO}#agent-app"
 	fi
+	if [ "$PROPOSER" = true ]; then
+		has_secret AGENT_WEBHOOK_SECRET && say secret "AGENT_WEBHOOK_SECRET" \
+			|| todo "gh secret set AGENT_WEBHOOK_SECRET (agent の webhook の署名の鍵。organization secret でもよい)"
+		variables="$( { gh variable list --json name -q '.[].name' 2>/dev/null; gh variable list --org "$owner" --json name -q '.[].name' 2>/dev/null; } | sort -u || true)"
+		printf '%s\n' "$variables" | grep -qx AGENT_ORIGIN && say variable "AGENT_ORIGIN" \
+			|| todo "gh variable set AGENT_ORIGIN (agent のオリジン。proposer.yml が \${{ vars.AGENT_ORIGIN }}/webhooks/proposals に結果を返す。organization variable でもよい)"
+	fi
 else
 	[ "$REVIEW" != true ] || todo "secrets を置く: CLAUDE_CODE_OAUTH_TOKEN (または ANTHROPIC_API_KEY / OPENAI_API_KEY), REVIEWER_GH_APP_ID, REVIEWER_GH_APP_PRIVATE_KEY"
 	if [ "$ISSUE_WORKER" = true ] || [ "$FIX" = true ]; then
@@ -724,6 +762,7 @@ else
 	elif [ "$AUTO_MERGE" = true ] || [ "$UNBLOCK" = true ]; then
 		todo "secrets を置く: AGENT_GH_APP_ID, AGENT_GH_APP_PRIVATE_KEY"
 	fi
+	[ "$PROPOSER" != true ] || todo "secrets と variables を置く: CLAUDE_CODE_OAUTH_TOKEN (または ANTHROPIC_API_KEY / OPENAI_API_KEY), AGENT_WEBHOOK_SECRET, vars.AGENT_ORIGIN"
 fi
 
 ruleset_done=false

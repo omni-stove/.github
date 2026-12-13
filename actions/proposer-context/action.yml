@@ -1,0 +1,62 @@
+name: Proposer Context
+description: |
+  proposer の入力 (過去の提案 Issue の題名・状態・閉じた理由) を checkout の中のコミットしない .proposer/ に置き、
+  エージェントに渡すプロンプト (instructions-file があればその方針を末尾に入れたもの) と出力の JSON Schema
+  (提案の件数の上限を入れたもの) を返す。
+  あわせて、エージェントに checkout の外を読ませない Claude Code の settings を返す (actions/planner-context/read-deny.sh)。
+  ロジックとテストは collect.sh / collect.bats を参照。
+
+inputs:
+  max-proposals:
+    description: 提案の件数の上限
+    required: false
+    default: "3"
+  proposal-label:
+    description: 過去の提案 Issue に付いているラベル
+    required: false
+    default: "proposal"
+  design-decisions-path:
+    description: 設計で採らなかった案 (non-goals) を書いたファイルの repo からの相対パス
+    required: false
+    default: "docs/design-decisions.md"
+  instructions-file:
+    description: この repo の提案の方針を書いたファイルの repo からの相対パス。あればプロンプトの末尾に入れ、無ければ何もしない
+    required: false
+    default: ".github/proposer.md"
+  github-token:
+    description: Issue を読むトークン
+    required: true
+
+outputs:
+  dir:
+    description: 入力を置いたディレクトリ
+    value: ${{ steps.collect.outputs.dir }}
+  prompt:
+    description: エージェントへの指示
+    value: ${{ steps.collect.outputs.prompt }}
+  schema:
+    description: 出力の JSON Schema (schemas/proposer-result.schema.json から "$schema" と "$id" を外し、proposals に maxItems を足したもの)
+    value: ${{ steps.collect.outputs.schema }}
+  settings:
+    description: checkout の外の読み取りを塞ぐ Claude Code の settings (permissions.deny、1 行の JSON)
+    value: ${{ steps.deny.outputs.settings }}
+
+runs:
+  using: composite
+  steps:
+    - name: Collect proposer inputs
+      id: collect
+      shell: bash
+      env:
+        MAX_PROPOSALS: ${{ inputs.max-proposals }}
+        PROPOSAL_LABEL: ${{ inputs.proposal-label }}
+        DESIGN_DECISIONS_PATH: ${{ inputs.design-decisions-path }}
+        INSTRUCTIONS_FILE: ${{ inputs.instructions-file }}
+        GH_TOKEN: ${{ inputs.github-token }}
+        GH_REPO: ${{ github.repository }}
+      run: bash "$GITHUB_ACTION_PATH/collect.sh"
+
+    - name: Deny reads outside the workspace
+      id: deny
+      shell: bash
+      run: bash "$GITHUB_ACTION_PATH/../planner-context/read-deny.sh"
