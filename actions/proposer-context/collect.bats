@@ -63,17 +63,18 @@ out() {
   MAX_PROPOSALS=1 run bash "$SCRIPT"
   [ "$status" -eq 0 ]
   [ "$(out schema | jq -c '[.properties.proposals.maxItems, has("$schema"), has("$id"), .title]')" = '[1,false,false,"ProposerResult"]' ]
-  out prompt | grep -qF 'Return at most 1 proposals'
+  out prompt | grep -qF 'Return up to 1 proposals'
 }
 
-@test "non-goals のファイルの有無をプロンプトに書く" {
+@test "non-goals のファイルがあるときだけ先に読ませる" {
   run bash "$SCRIPT"
-  out prompt | grep -qF 'There is no `docs/design-decisions.md`'
+  ! out prompt | grep -qF 'design-decisions'
+  out prompt | grep -q '^Read the code'
   : > "$GITHUB_OUTPUT"
   mkdir -p "$GITHUB_WORKSPACE/docs"
   echo '- 外部キャッシュは持たない' > "$GITHUB_WORKSPACE/docs/design-decisions.md"
   run bash "$SCRIPT"
-  out prompt | grep -qF '`docs/design-decisions.md` lists the designs this repository chose not to take'
+  out prompt | grep -qF 'First read `docs/design-decisions.md`, the non-goals. Read the code'
   ! out prompt | grep -qF '${'
 }
 
@@ -91,7 +92,7 @@ out() {
   echo 'UI の見た目の提案は出さない' > "$GITHUB_WORKSPACE/.github/proposer.md"
   run bash "$SCRIPT"
   [ "$status" -eq 0 ]
-  out prompt | grep -qF '## Proposal policy of this repository'
+  out prompt | grep -qF '## Proposal policy'
   [ "$(out prompt | tail -n 1)" = 'UI の見た目の提案は出さない' ]
 }
 

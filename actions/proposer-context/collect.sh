@@ -52,19 +52,15 @@ fi
         "")
     end' > "$dir/past-proposals.md"
 
-if [ -f "$workspace/$decisions" ]; then
-  decisions_note="\`${decisions}\` lists the designs this repository chose not to take (its non-goals): read it first."
-else
-  decisions_note="There is no \`${decisions}\`: no non-goals are written yet."
-fi
+read_decisions=""
+[ ! -f "$workspace/$decisions" ] || read_decisions="First read \`${decisions}\`, the non-goals. "
 
 policy=""
 if [ -f "$workspace/$instructions_file" ]; then
   # checkout の外を指すパス (.. や symlink) は読まない。エージェントの Read を checkout の中に絞るのと同じ理由。
   case "$(readlink -f "$workspace/$instructions_file")" in
     "$(cd "$workspace" && pwd -P)"/*)
-      policy="$(printf '## Proposal policy of this repository\n\nFollow this policy, written by the maintainers in `%s`, when choosing and writing the proposals.\n\n%s' \
-        "$instructions_file" "$(cat "$workspace/$instructions_file")")" ;;
+      policy="$(printf '## Proposal policy\n\nFollow this policy in choosing and writing the proposals.\n\n%s' "$(cat "$workspace/$instructions_file")")" ;;
     *) echo "::warning::instructions-file が checkout の外を指すので読まない: ${instructions_file}" ;;
   esac
 fi
@@ -72,7 +68,7 @@ fi
 prompt="$(cat "$SELF_DIR/prompts/propose.md")"
 [ -z "$policy" ] || prompt+=$'\n\n'"$policy"
 prompt="${prompt//'${MAX}'/$max}"
-prompt="${prompt//'${DECISIONS_NOTE}'/$decisions_note}"
+prompt="${prompt//'${READ_DECISIONS}'/$read_decisions}"
 
 output dir "$dir"
 output prompt "$prompt"
