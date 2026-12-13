@@ -1,0 +1,169 @@
+name: Proposer
+
+# コーディングエージェントがコードと non-goals と過去の提案を読んでリポジトリの改善提案を 0〜max-proposals 件作り、
+# agent の webhook に返す reusable workflow。agent が平日の朝に GitHub API で caller を dispatch し、受け取った提案を
+# Issue に立ててチャンネルにカードを出す。この workflow は Issue を立てない。
+# 提案の形は schemas/proposer-result.schema.json、webhook の本文は schemas/proposer-webhook.schema.json。
+#
+#   on:
+#     workflow_dispatch:
+#   jobs:
+#     propose:
+#       uses: omni-stove/.github/.github/workflows/proposer.yml@main
+#       permissions:
+#         contents: read
+#         issues: read
+#       with:
+#         webhook-url: ${{ vars.AGENT_ORIGIN }}/webhooks/proposals
+#       secrets: inherit
+#
+# エージェントに渡すのはリポジトリのコード、design-decisions-path (設計で採らなかった案、無ければ無し)、
+# proposal-label の付いた過去の Issue (open と closed の両方の題名・状態・閉じた理由)。
+# non-goals とぶつかる提案や過去と同じ提案をどう避けるかはエージェントに任せる。
+#
+# repo ごとの提案の方針 (「UI の見た目の提案は出さない」など) は instructions-file (既定 .github/proposer.md) に書く。
+# caller の with: に書かせないのは、workflow ファイルの変更には App の workflows 権限が要り、agent の worker が普通の PR で
+# 直せなくなるため。instructions は caller を書き換えられる人向けに残す。
+#
+# エージェントには Read / Glob / Grep だけを渡す。claude-code-action は渡した GitHub トークンを Claude のプロセスの
+# GH_TOKEN / GITHUB_TOKEN に入れ、Bash があれば gh auth token や /proc/self/environ で読めるため。
+# Read も checkout の中だけに絞る (planner-context の read-deny.sh)。runner の一時ディレクトリや dotfiles に秘密が残るため。
+# webhook の鍵は結果を返す step だけに渡し、エージェントの job の GitHub トークンは読み取りだけにする。
+
+on:
+  workflow_call:
+    inputs:
+      webhook-url:
+        description: 結果を POST する agent の webhook
+        type: string
+        required: true
+      max-proposals:
+        description: 提案の件数の上限
+        type: number
+        default: 3
+      proposal-label:
+        description: agent が立てる提案 Issue のラベル。このラベルの付いた過去の Issue を読ませる
+        type: string
+        default: "proposal"
+      design-decisions-path:
+        description: 設計で採らなかった案 (non-goals) を書いたファイルの repo からの相対パス
+        type: string
+        default: "docs/design-decisions.md"
+      instructions-file:
+        description: この repo の提案の方針を書いたファイルの repo からの相対パス。checkout にあれば中身をエージェントに渡し、無ければ何もしない
+        type: string
+        default: ".github/proposer.md"
+      provider:
+        description: 実行する provider (claude | codex)
+        type: string
+        default: "claude"
+      tier:
+        description: モデルの tier (max | high | medium | low)
+        type: string
+        default: "high"
+      model:
+        description: モデルを直接指定する (空なら tier から解決する)
+        type: string
+        default: ""
+      effort:
+        description: 推論 effort (low | medium | high | xhigh | max)。空なら provider の既定値
+        type: string
+        default: ""
+      allowed-bots:
+        description: bot が dispatch しても起動する bot 名 (カンマ区切り)。agent は App で dispatch するので、その bot を含める
+        type: string
+        default: "*"
+      instructions:
+        description: 提案の指示に追記する文 (リポジトリ固有の観点や注意点)
+        type: string
+        default: ""
+      timeout-minutes:
+        description: エージェントを含むジョブのタイムアウト (分)
+        type: number
+        default: 45
+    secrets:
+      CLAUDE_CODE_OAUTH_TOKEN:
+        required: false
+      ANTHROPIC_API_KEY:
+        required: false
+      OPENAI_API_KEY:
+        required: false
+      AGENT_WEBHOOK_SECRET:
+        required: false
+
+jobs:
+  propose:
+    name: Propose
+    runs-on: ubuntu-latest
+    timeout-minutes: ${{ inputs.timeout-minutes }}
+    # 同じ朝に二度 dispatch されても、先の run の結果を捨てずに順に返す。
+    concurrency:
+      group: proposer-${{ github.repository }}
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      issues: read
+    outputs:
+      outcome: ${{ steps.agent.outcome }}
+      structured: ${{ steps.agent.outputs.structured-output }}
+      usage: ${{ steps.agent.outputs.usage }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Collect inputs
+        id: context
+        uses: omni-stove/.github/actions/proposer-context@main
+        with:
+          max-proposals: ${{ inputs.max-proposals }}
+          proposal-label: ${{ inputs.proposal-label }}
+          design-decisions-path: ${{ inputs.design-decisions-path }}
+          instructions-file: ${{ inputs.instructions-file }}
+          github-token: ${{ github.token }}
+
+      # 失敗しても結果を返す job が status: failed を送れるよう、ここでは止めない。
+      - name: Run proposer
+        id: agent
+        continue-on-error: true
+        uses: omni-stove/.github/actions/agent-run@main
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+        with:
+          github-token: ${{ github.token }}
+          provider: ${{ inputs.provider }}
+          tier: ${{ inputs.tier }}
+          model: ${{ inputs.model }}
+          effort: ${{ inputs.effort }}
+          allowed-bots: ${{ inputs.allowed-bots }}
+          allowed-tools: "Read,Glob,Grep"
+          disallowed-tools: "Bash,Edit,Write,NotebookEdit,WebFetch,WebSearch,Task,Agent,TodoWrite,Skill"
+          permission-profile: read-only
+          settings: ${{ steps.context.outputs.settings }}
+          system-prompt: "Always output in Japanese."
+          json-schema: ${{ steps.context.outputs.schema }}
+          prompt: |
+            ${{ steps.context.outputs.prompt }}
+
+            ${{ inputs.instructions }}
+
+  report:
+    name: Report
+    needs: propose
+    if: ${{ !cancelled() && needs.propose.result != 'skipped' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - uses: omni-stove/.github/actions/proposer-report@main
+        env:
+          AGENT_WEBHOOK_SECRET: ${{ secrets.AGENT_WEBHOOK_SECRET }}
+        with:
+          agent-outcome: ${{ needs.propose.outputs.outcome || 'failure' }}
+          structured: ${{ needs.propose.outputs.structured }}
+          max-proposals: ${{ inputs.max-proposals }}
+          webhook-url: ${{ inputs.webhook-url }}
+          usage: ${{ needs.propose.outputs.usage }}

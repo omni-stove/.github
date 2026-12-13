@@ -1,0 +1,43 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/omni-stove/.github/schemas/proposer-result.schema.json",
+  "title": "ProposerResult",
+  "description": "proposer が1つのリポジトリについて返す改善提案。",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "proposals"
+  ],
+  "properties": {
+    "proposals": {
+      "type": "array",
+      "description": "改善提案。出すものが無ければ空。件数の上限は proposer.yml の max-proposals (proposer-context が maxItems を足して渡す)。",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "title",
+          "body",
+          "files"
+        ],
+        "properties": {
+          "title": {
+            "type": "string",
+            "description": "提案の題名。agent が立てる Issue のタイトルになる。「〜する」で終わる形。"
+          },
+          "body": {
+            "type": "string",
+            "description": "何をするか、なぜするか、どの辺りのファイルかを書いた Markdown。agent が立てる Issue の本文になる。"
+          },
+          "files": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "提案が触る辺りのファイルやディレクトリ (repo からの相対パス)。"
+          }
+        }
+      }
+    }
+  }
+}
