@@ -1,0 +1,77 @@
+name: Release Demo Report
+description: |
+  release-demo の各 job の結果を 1 つにまとめ、agent の webhook に schemas/release-demo-webhook.schema.json の形で
+  署名付きで POST する。結果を出すはずの job が落ちていたら failed で返す。
+  ロジックとテストは report.sh / report.bats を参照。
+
+  署名の鍵は with ではなく env AGENT_WEBHOOK_SECRET で受ける (composite action は secrets を直接参照できないため)。
+
+inputs:
+  mode:
+    description: draft | publish | discard
+    required: true
+  trigger:
+    description: caller の型
+    required: true
+  draft-id:
+    description: dispatch で渡された下書きの id
+    required: false
+    default: ""
+  script-result:
+    description: 台本の job の result
+    required: false
+    default: ""
+  script-error:
+    description: 台本の job の error
+    required: false
+    default: ""
+  render:
+    description: 台本の job の render
+    required: false
+    default: ""
+  render-result:
+    description: 撮影の job の result
+    required: false
+    default: ""
+  render-error:
+    description: 撮影の job の error
+    required: false
+    default: ""
+  store-result:
+    description: publish / discard の job の result
+    required: false
+    default: ""
+  store-error:
+    description: publish / discard の job の error
+    required: false
+    default: ""
+  usage:
+    description: 台本のエージェントの usage (actions/agent-run の出力)。空なら null として扱う
+    required: false
+    default: ""
+  webhook-url:
+    description: agent の webhook
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - name: Report release demo result
+      shell: bash
+      env:
+        MODE: ${{ inputs.mode }}
+        TRIGGER: ${{ inputs.trigger }}
+        DRAFT_ID: ${{ inputs.draft-id }}
+        SCRIPT_RESULT: ${{ inputs.script-result }}
+        SCRIPT_ERROR: ${{ inputs.script-error }}
+        RENDER: ${{ inputs.render }}
+        RENDER_RESULT: ${{ inputs.render-result }}
+        RENDER_ERROR: ${{ inputs.render-error }}
+        STORE_RESULT: ${{ inputs.store-result }}
+        STORE_ERROR: ${{ inputs.store-error }}
+        USAGE: ${{ inputs.usage }}
+        WEBHOOK_URL: ${{ inputs.webhook-url }}
+        RUN_ID: ${{ github.run_id }}
+        RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        GH_REPO: ${{ github.repository }}
+      run: bash "$GITHUB_ACTION_PATH/report.sh"

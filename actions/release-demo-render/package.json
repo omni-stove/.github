@@ -1,0 +1,9 @@
+{
+  "name": "release-demo-render",
+  "private": true,
+  "type": "module",
+  "description": "release-demo の台本から動画を撮影して組み立てる (actions/release-demo-render)",
+  "dependencies": {
+    "playwright": "1.66.0"
+  }
+}

@@ -1,0 +1,54 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<style>
+  :root { --brand: #2563eb; }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { width: 100%; height: 100%; }
+  body {
+    font-family: "Noto Sans CJK JP", "Noto Sans JP", "Hiragino Sans", "Helvetica Neue", Arial, sans-serif;
+    color: #0f172a; background: #fff; overflow: hidden;
+  }
+  .full {
+    position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center;
+    gap: 3.5vh; padding: 8vw; text-align: center; color: #fff;
+    background: linear-gradient(135deg, var(--brand), color-mix(in srgb, var(--brand) 55%, #000));
+  }
+  .full .logo { max-height: 12vh; max-width: 40vw; }
+  .full .lead { font-size: 6vh; font-weight: 700; letter-spacing: 0.02em; }
+  .full .version { font-size: 3vh; opacity: 0.85; padding: 0.6vh 1.8vh; border: 2px solid rgba(255,255,255,0.6); border-radius: 999px; }
+  .full .headline { font-size: 3.6vh; line-height: 1.5; max-width: 70vw; opacity: 0.95; }
+  .scene { position: absolute; inset: 0; display: flex; flex-direction: column; justify-content: center; gap: 5vh; padding: 0 10vw; }
+  .scene::before { content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 1.4vw; background: var(--brand); }
+  .scene .logo { position: absolute; right: 4vw; top: 5vh; max-height: 6vh; max-width: 18vw; }
+  .scene h1 { font-size: 6vh; line-height: 1.3; }
+  .scene ul { list-style: none; display: flex; flex-direction: column; gap: 2.4vh; }
+  .scene li { font-size: 3.6vh; line-height: 1.45; padding-left: 4.2vh; position: relative; }
+  .scene li::before {
+    content: ""; position: absolute; left: 0; top: 1.3vh; width: 1.8vh; height: 1.8vh; border-radius: 50%; background: var(--brand);
+  }
+  .flow { display: flex; align-items: center; gap: 1.6vw; flex-wrap: nowrap; }
+  .flow .box {
+    flex: 1 1 0; min-width: 0; padding: 2.2vh 1.6vw; border-radius: 1.6vh; text-align: center; font-size: 2.8vh; line-height: 1.35;
+    background: color-mix(in srgb, var(--brand) 10%, #fff); border: 2px solid color-mix(in srgb, var(--brand) 45%, #fff);
+  }
+  .flow .arrow { flex: none; font-size: 4vh; color: var(--brand); }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+  <section class="full" id="full" hidden>
+    <img class="logo" id="full-logo" hidden alt="">
+    <div class="lead" id="lead"></div>
+    <div class="version" id="version" hidden></div>
+    <div class="headline" id="headline" hidden></div>
+  </section>
+  <section class="scene" id="scene" hidden>
+    <img class="logo" id="scene-logo" hidden alt="">
+    <h1 id="title"></h1>
+    <ul id="points"></ul>
+    <div class="flow" id="flow" hidden></div>
+  </section>
+</body>
+</html>

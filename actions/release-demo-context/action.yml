@@ -1,0 +1,118 @@
+name: Release Demo Context
+description: |
+  release-demo の範囲 base..head と version を決めて checkout を head に切り替え (range.sh)、
+  範囲内の PR と surface のコードを checkout の中のコミットしない .release-demo/ に置き、
+  エージェントに渡すプロンプトと出力の JSON Schema を返す (collect.sh)。
+  あわせて、エージェントに checkout の外を読ませない Claude Code の settings を返す (actions/planner-context/read-deny.sh)。
+  ロジックとテストは range.sh / collect.sh と *.bats を参照。
+
+inputs:
+  config:
+    description: actions/release-demo-config の config
+    required: true
+  trigger:
+    description: caller の型 (release | deploy | workflow | tag)
+    required: true
+  base:
+    description: 前回の位置 (commit / タグ)。空なら型から決める
+    required: false
+    default: ""
+  head:
+    description: 今回の位置 (commit / タグ)。空なら起動したイベント、それも無ければ最新のリリースの位置
+    required: false
+    default: ""
+  tag-pattern:
+    description: リリースのタグの glob (tag の型の位置と、version に使う head のタグ)
+    required: false
+    default: "*"
+  environment:
+    description: deploy の型で見る environment
+    required: false
+    default: "production"
+  release-workflow:
+    description: workflow の型で見る release workflow の名前かファイル名
+    required: false
+    default: ""
+  max-scenes:
+    description: シーンの数の上限
+    required: false
+    default: "6"
+  draft-id:
+    description: 作り直すときの前の下書きの id
+    required: false
+    default: ""
+  instructions:
+    description: 作り直しの指示
+    required: false
+    default: ""
+  github-token:
+    description: caller の repo の Release / deployment / workflow run を読むトークン
+    required: true
+  read-token:
+    description: PR を読み surface を clone するトークン (他の repo を読むなら agent App のもの)
+    required: true
+
+outputs:
+  base:
+    description: 前回の位置の commit SHA
+    value: ${{ steps.range.outputs.base }}
+  head:
+    description: 今回の位置の commit SHA
+    value: ${{ steps.range.outputs.head }}
+  version:
+    description: head のタグ、無ければ YYYY-MM-DD-<sha7>
+    value: ${{ steps.range.outputs.version }}
+  prompt:
+    description: エージェントへの指示
+    value: ${{ steps.collect.outputs.prompt }}
+  schema:
+    description: 出力の JSON Schema (schemas/release-demo-script.schema.json から "$schema" と "$id" を外し、scenes に maxItems を足したもの)
+    value: ${{ steps.collect.outputs.schema }}
+  prs:
+    description: 載せうる PR ([{repo, number, title, url}] の 1 行の JSON)
+    value: ${{ steps.collect.outputs.prs }}
+  count:
+    description: 載せうる PR の件数
+    value: ${{ steps.collect.outputs.count }}
+  settings:
+    description: checkout の外の読み取りを塞ぐ Claude Code の settings (permissions.deny、1 行の JSON)
+    value: ${{ steps.deny.outputs.settings }}
+
+runs:
+  using: composite
+  steps:
+    - name: Resolve range
+      id: range
+      shell: bash
+      working-directory: ${{ github.workspace }}
+      env:
+        TRIGGER: ${{ inputs.trigger }}
+        BASE: ${{ inputs.base }}
+        HEAD: ${{ inputs.head }}
+        TAG_PATTERN: ${{ inputs.tag-pattern }}
+        ENVIRONMENT: ${{ inputs.environment }}
+        RELEASE_WORKFLOW: ${{ inputs.release-workflow }}
+        GH_TOKEN: ${{ inputs.github-token }}
+        GH_REPO: ${{ github.repository }}
+      run: bash "$GITHUB_ACTION_PATH/range.sh"
+
+    - name: Collect pull requests
+      id: collect
+      shell: bash
+      working-directory: ${{ github.workspace }}
+      env:
+        CONFIG: ${{ inputs.config }}
+        BASE: ${{ steps.range.outputs.base }}
+        HEAD: ${{ steps.range.outputs.head }}
+        VERSION: ${{ steps.range.outputs.version }}
+        MAX_SCENES: ${{ inputs.max-scenes }}
+        DRAFT_ID: ${{ inputs.draft-id }}
+        INSTRUCTIONS: ${{ inputs.instructions }}
+        GH_TOKEN: ${{ inputs.read-token }}
+        GH_REPO: ${{ github.repository }}
+      run: bash "$GITHUB_ACTION_PATH/collect.sh"
+
+    - name: Deny reads outside the workspace
+      id: deny
+      shell: bash
+      run: bash "$GITHUB_ACTION_PATH/../planner-context/read-deny.sh"

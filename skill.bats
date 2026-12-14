@@ -123,7 +123,7 @@ teardown() {
   [[ "$output" == *$'\n  secrets: CLOUDFLARE_API_TOKEN\n'* ]]
   [[ "$output" != *"description:"* ]]
   [[ "$output" == *$'\n==> next\n'* ]]
-  [ "${#output}" -lt 20000 ]
+  [ "${#output}" -lt 24000 ]
 }
 
 @test "fetches the catalog as a tarball through gh and keeps it on disk" {

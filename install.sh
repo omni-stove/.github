@@ -10,6 +10,10 @@ AUTO_MERGE=""
 ISSUE_WORKER=false
 UNBLOCK=false
 PROPOSER=false
+RELEASE_DEMO=""
+DEMO_ENVIRONMENT=""
+RELEASE_WORKFLOW=""
+TAG_PATTERN=""
 FORCE=false
 RULESET=false
 LABELS=true
@@ -32,6 +36,13 @@ usage: install.sh [options]
   --issue-worker       issue-worker.yml (Issue にラベルを付けるとエージェントが PR を作る) も入れ、prototype / implementation / security ラベルを作る (既にあれば指定しなくても更新する)
   --unblock            unblock.yml (Issue が閉じたら、それを待っていた sub-issue に Issue Worker のラベルを付ける) も入れる (既にあれば指定しなくても更新する)
   --proposer           proposer.yml (agent が dispatch すると、エージェントが改善提案を作って agent の webhook に返す) も入れ、proposal ラベルを作る (既にあれば指定しなくても更新する)
+  --release-demo=<型>  release-demo.yml (リリースごとに利用者向けの変更をまとめた動画の下書きを作り、agent の webhook に返す) と
+                       設定の雛形 .github/release-demo.yml を入れ、no-demo ラベルを作る (既にあれば指定しなくても更新する)。
+                       型はリリースのやり方: release (Release の公開) | deploy (本番の deployment の成功) |
+                       workflow (release workflow の成功) | tag (タグの push)
+  --environment <name> --release-demo=deploy で見る environment (既定: production)
+  --release-workflow <name>  --release-demo=workflow で見る release workflow の名前 (必須)
+  --tag-pattern <glob> --release-demo=tag で見るタグ (既定: *)
   --ruleset            既定ブランチに "ci / CI Gate" を必須チェックにする ruleset "CI Gate" を作る (同名があれば更新。gh と admin 権限が必要)
   --ref <ref>          omni-stove/.github の参照 (既定: 既存 workflow の参照、無ければ main)
   --force              既存の設定を引き継がず検出結果から書き直す (install.sh 以外が作ったファイルも上書きする)
@@ -49,6 +60,11 @@ while [ $# -gt 0 ]; do
 		--issue-worker) ISSUE_WORKER=true; shift ;;
 		--unblock) UNBLOCK=true; shift ;;
 		--proposer) PROPOSER=true; shift ;;
+		--release-demo=*) RELEASE_DEMO="${1#*=}"; shift ;;
+		--release-demo) RELEASE_DEMO="${2:?--release-demo には release / deploy / workflow / tag を指定する}"; shift 2 ;;
+		--environment) DEMO_ENVIRONMENT="${2:?--environment には environment の名前を指定する}"; shift 2 ;;
+		--release-workflow) RELEASE_WORKFLOW="${2:?--release-workflow には workflow の名前を指定する}"; shift 2 ;;
+		--tag-pattern) TAG_PATTERN="${2:?--tag-pattern にはタグの glob を指定する}"; shift 2 ;;
 		--ruleset) RULESET=true; shift ;;
 		--ref) REF="${2:?--ref には参照を指定する}"; shift 2 ;;
 		--force) FORCE=true; shift ;;
@@ -237,12 +253,27 @@ EXISTING_ISSUE_WORKER="$(existing_ours .github/workflows/issue-worker.yml)"
 EXISTING_UNBLOCK="$(existing_ours .github/workflows/unblock.yml)"
 EXISTING_FIX_REQUEST="$(existing_ours .github/workflows/fix-request.yml)"
 EXISTING_PROPOSER="$(existing_ours .github/workflows/proposer.yml)"
+EXISTING_RELEASE_DEMO="$(existing_ours .github/workflows/release-demo.yml)"
 [ ! -e .github/workflows/issue-worker.yml ] || ISSUE_WORKER=true
 [ ! -e .github/workflows/unblock.yml ] || UNBLOCK=true
 [ ! -e .github/workflows/proposer.yml ] || PROPOSER=true
+[ -n "$RELEASE_DEMO" ] || RELEASE_DEMO="$(scalar "$(pick "$EXISTING_RELEASE_DEMO" trigger "")")"
+case "$RELEASE_DEMO" in
+	"" | release | deploy | workflow | tag) ;;
+	*) echo "install: --release-demo は release / deploy / workflow / tag (got: $RELEASE_DEMO)" >&2; exit 2 ;;
+esac
+if [ -n "$RELEASE_DEMO" ]; then
+	[ -n "$DEMO_ENVIRONMENT" ] || DEMO_ENVIRONMENT="$(scalar "$(pick "$EXISTING_RELEASE_DEMO" environment production)")"
+	[ -n "$RELEASE_WORKFLOW" ] || RELEASE_WORKFLOW="$(scalar "$(pick "$EXISTING_RELEASE_DEMO" release-workflow "")")"
+	[ -n "$TAG_PATTERN" ] || TAG_PATTERN="$(scalar "$(pick "$EXISTING_RELEASE_DEMO" tag-pattern "*")")"
+	if [ "$RELEASE_DEMO" = workflow ] && [ -z "$RELEASE_WORKFLOW" ]; then
+		echo "install: --release-demo=workflow には --release-workflow <name> (組織の release workflow の名前) が要る" >&2
+		exit 2
+	fi
+fi
 
 if [ -z "$REF" ]; then
-	for f in "$EXISTING_CI" "$EXISTING_HOTFIX" "$EXISTING_AUTO_MERGE" "$EXISTING_ISSUE_WORKER" "$EXISTING_UNBLOCK" "$EXISTING_FIX_REQUEST" "$EXISTING_PROPOSER"; do
+	for f in "$EXISTING_CI" "$EXISTING_HOTFIX" "$EXISTING_AUTO_MERGE" "$EXISTING_ISSUE_WORKER" "$EXISTING_UNBLOCK" "$EXISTING_FIX_REQUEST" "$EXISTING_PROPOSER" "$EXISTING_RELEASE_DEMO"; do
 		[ -n "$f" ] || continue
 		REF="$(existing_ref "$f")"
 		[ -z "$REF" ] || break
@@ -702,6 +733,144 @@ $(with_block "$EXISTING_PROPOSER" "" \
 EOF
 fi
 
+if [ -n "$RELEASE_DEMO" ]; then
+	case "$RELEASE_DEMO" in
+		release)
+			demo_on=$'  release:\n    types: [published]'
+			demo_if="github.event_name == 'workflow_dispatch' || !github.event.release.prerelease" ;;
+		deploy)
+			demo_on='  deployment_status:'
+			demo_if="github.event_name == 'workflow_dispatch' || (github.event.deployment_status.state == 'success' && github.event.deployment.environment == '${DEMO_ENVIRONMENT}')" ;;
+		workflow)
+			demo_on="$(printf '  workflow_run:\n    workflows: ["%s"]\n    types: [completed]' "$RELEASE_WORKFLOW")"
+			demo_if="github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'" ;;
+		tag)
+			demo_on="$(printf '  push:\n    tags: ["%s"]' "$TAG_PATTERN")"
+			demo_if="" ;;
+	esac
+	demo_if_line=""
+	[ -z "$demo_if" ] || demo_if_line="    if: ${demo_if}"$'\n'
+	[ "$RELEASE_DEMO" = deploy ] && demo_environment="\"${DEMO_ENVIRONMENT}\"" || demo_environment=""
+	[ "$RELEASE_DEMO" = workflow ] && demo_workflow="\"${RELEASE_WORKFLOW}\"" || demo_workflow=""
+	[ "$RELEASE_DEMO" = tag ] && demo_tags="\"${TAG_PATTERN}\"" || demo_tags=""
+	write_file .github/workflows/release-demo.yml <<EOF
+name: Release Demo
+
+on:
+${demo_on}
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: draft (動画の下書きを作る) / publish (下書きを公開する) / discard (下書きを消す)
+        type: choice
+        options: [draft, publish, discard]
+        default: draft
+      base:
+        description: draft で、前回の位置 (空なら前回のリリース)
+        type: string
+        default: ""
+      head:
+        description: draft で、今回の位置 (空なら最新のリリース)
+        type: string
+        default: ""
+      draft_id:
+        description: publish / discard する下書き、または作り直す前の下書きの id
+        type: string
+        default: ""
+      instructions:
+        description: draft で、作り直しの指示
+        type: string
+        default: ""
+
+jobs:
+  demo:
+${demo_if_line}    uses: ${ORG_REPO}/.github/workflows/release-demo.yml@${REF}
+    permissions:
+      contents: read
+      pull-requests: read
+      deployments: read
+      actions: read
+    with:
+$(with_block "$EXISTING_RELEASE_DEMO" "" \
+	"trigger=${RELEASE_DEMO}" \
+	"mode=\${{ inputs.mode || 'draft' }}" \
+	"base=\${{ inputs.base }}" \
+	"head=\${{ inputs.head }}" \
+	"draft-id=\${{ inputs.draft_id }}" \
+	"instructions=\${{ inputs.instructions }}" \
+	'webhook-url=${{ vars.AGENT_ORIGIN }}/webhooks/release-demos' \
+	"environment=${demo_environment}" \
+	"release-workflow=${demo_workflow}" \
+	"tag-pattern=${demo_tags}" \
+	"provider=\"${PROVIDER}\"" \
+	"allowed-bots=$(pick "$EXISTING_RELEASE_DEMO" allowed-bots "")")
+    secrets: inherit
+EOF
+	if [ -e .github/release-demo.yml ]; then
+		say kept ".github/release-demo.yml (設定は上書きしない)"
+	else
+		mkdir -p .github
+		cat > .github/release-demo.yml <<'EOF'
+# リリースのデモ動画の設定。omni-stove/.github の release-demo.yml (reusable workflow) が読む。
+
+# 置き場のパス <product>/<version>/ の先頭。英数字と . _ - で書く。空ならこの repo の名前
+product: ""
+
+# 撮影する、利用者が触る画面を持つ repo と、撮影する環境 (本番か staging) の URL。repo を空にするとこの repo。
+# login を書くと、secrets の RELEASE_DEMO_LOGIN_USERNAME / RELEASE_DEMO_LOGIN_PASSWORD でログインしてから撮る
+# (Playwright の storageState の JSON を secrets の RELEASE_DEMO_STORAGE_STATE に置けば、ログインせずにそれを使う)。
+surface:
+  - repo: ""
+    url: https://staging.example.com
+    # login:
+    #   url: https://staging.example.com/login
+    #   username: "input[name=email]"
+    #   password: "input[name=password]"
+    #   submit: "button[type=submit]"
+
+# 撮影しない repo (バックエンドなど)。同じ期間に merge した PR を台本の材料にだけ使う。例: [omni-stove/api]
+sources: []
+
+# 見る人と、字幕の言語
+audience:
+  who: ""
+  language: ja
+
+# 見た目。logo は URL か repo のパス。intro / outro は最初と最後のカードの文言 (空なら言語の既定)
+look:
+  logo: ""
+  color: "#2563eb"
+  intro: ""
+  outro: ""
+
+# 載せない PR。labels のどれかが付いた PR と、paths に合うファイルだけを変えた PR を外す (** は階層をまたぐ)
+exclude:
+  labels: [no-demo]
+  paths: []
+
+capture:
+  viewport: { width: 1280, height: 720 }
+
+# 組み立て。html だけに対応する (remotion は未対応。従業員 4 人以上の組織は Remotion の Company License が要る)
+render:
+  engine: html
+
+# 置き場。kind は r2 か s3 (stream は未対応)。認証情報は secrets の
+# RELEASE_DEMO_S3_ACCESS_KEY_ID / RELEASE_DEMO_S3_SECRET_ACCESS_KEY に置く。
+# public_url はバケットを公開している URL (R2 なら custom domain か r2.dev)。下書きは推測できないパスに置くので、
+# バケットの一覧は公開しない。
+storage:
+  kind: r2
+  bucket: ""
+  endpoint: ""  # r2: https://<account_id>.r2.cloudflarestorage.com。s3 では空
+  region: auto  # s3 ではバケットのリージョン
+  public_url: ""
+EOF
+		say created ".github/release-demo.yml"
+		todo ".github/release-demo.yml に product / surface / sources / storage を書く"
+	fi
+fi
+
 create_label() {
 	gh label create "$1" --color "$2" --description "$3" --force >/dev/null 2>&1 && say label "$1" || say warning "ラベル $1 を作れなかった"
 }
@@ -721,10 +890,12 @@ if [ "$LABELS" = true ]; then
 			create_label security e11d21 "Issue Worker: 指摘箇所だけ直す修正 PR を作る"
 		fi
 		[ "$PROPOSER" != true ] || create_label proposal d4c5f9 "Proposer: agent が立てた改善提案"
+		[ -z "$RELEASE_DEMO" ] || create_label no-demo c5def5 "Release Demo: リリースの動画に載せない"
 	else
 		todo "gh auth login してから: gh label create hotfix --color b60205 && gh label create revert --color 5319e7"
 		[ "$ISSUE_WORKER" != true ] || todo "gh auth login してから: gh label create prototype --color fbca04 && gh label create implementation --color 0e8a16 && gh label create security --color e11d21"
 		[ "$PROPOSER" != true ] || todo "gh auth login してから: gh label create proposal --color d4c5f9"
+		[ -z "$RELEASE_DEMO" ] || todo "gh auth login してから: gh label create no-demo --color c5def5"
 	fi
 fi
 
@@ -732,7 +903,7 @@ if [ "$GH_OK" = true ]; then
 	owner="${REPO%%/*}"
 	secrets="$( { gh secret list --json name -q '.[].name' 2>/dev/null; gh secret list --org "$owner" --json name -q '.[].name' 2>/dev/null; } | sort -u || true)"
 	has_secret() { printf '%s\n' "$secrets" | grep -qx "$1"; }
-	if [ "$REVIEW" = true ] || [ "$ISSUE_WORKER" = true ] || [ "$FIX" = true ] || [ "$PROPOSER" = true ]; then
+	if [ "$REVIEW" = true ] || [ "$ISSUE_WORKER" = true ] || [ "$FIX" = true ] || [ "$PROPOSER" = true ] || [ -n "$RELEASE_DEMO" ]; then
 		if [ "$PROVIDER" = codex ]; then
 			has_secret OPENAI_API_KEY && say secret "OPENAI_API_KEY" || todo "gh secret set OPENAI_API_KEY (organization secret でもよい)"
 		else
@@ -748,12 +919,20 @@ if [ "$GH_OK" = true ]; then
 		{ has_secret AGENT_GH_APP_ID && has_secret AGENT_GH_APP_PRIVATE_KEY; } && say secret "AGENT_GH_APP_ID / AGENT_GH_APP_PRIVATE_KEY" \
 			|| todo "PR を作り自動修正を push する agent 用 GitHub App (reviewer とは別) の AGENT_GH_APP_ID / AGENT_GH_APP_PRIVATE_KEY を secrets に置く (無いと Issue Worker の PR で CI が起動せず、自動修正も自動マージも Unblock も動かない): https://github.com/${ORG_REPO}#agent-app"
 	fi
-	if [ "$PROPOSER" = true ]; then
+	if [ "$PROPOSER" = true ] || [ -n "$RELEASE_DEMO" ]; then
 		has_secret AGENT_WEBHOOK_SECRET && say secret "AGENT_WEBHOOK_SECRET" \
 			|| todo "gh secret set AGENT_WEBHOOK_SECRET (agent の webhook の署名の鍵。organization secret でもよい)"
 		variables="$( { gh variable list --json name -q '.[].name' 2>/dev/null; gh variable list --org "$owner" --json name -q '.[].name' 2>/dev/null; } | sort -u || true)"
 		printf '%s\n' "$variables" | grep -qx AGENT_ORIGIN && say variable "AGENT_ORIGIN" \
-			|| todo "gh variable set AGENT_ORIGIN (agent のオリジン。proposer.yml が \${{ vars.AGENT_ORIGIN }}/webhooks/proposals に結果を返す。organization variable でもよい)"
+			|| todo "gh variable set AGENT_ORIGIN (agent のオリジン。proposer.yml / release-demo.yml が \${{ vars.AGENT_ORIGIN }}/webhooks/... に結果を返す。organization variable でもよい)"
+	fi
+	if [ -n "$RELEASE_DEMO" ]; then
+		{ has_secret RELEASE_DEMO_S3_ACCESS_KEY_ID && has_secret RELEASE_DEMO_S3_SECRET_ACCESS_KEY; } && say secret "RELEASE_DEMO_S3_ACCESS_KEY_ID / RELEASE_DEMO_S3_SECRET_ACCESS_KEY" \
+			|| todo "gh secret set RELEASE_DEMO_S3_ACCESS_KEY_ID と RELEASE_DEMO_S3_SECRET_ACCESS_KEY (動画の置き場の R2 / S3 の認証情報。そのバケットに書き込めるもの)"
+		{ has_secret AGENT_GH_APP_ID && has_secret AGENT_GH_APP_PRIVATE_KEY; } || [ "$ISSUE_WORKER" = true ] || [ "$FIX" = true ] \
+			|| todo "surface / sources に別の repo を書くなら、それらの repo に入れた agent App の AGENT_GH_APP_ID / AGENT_GH_APP_PRIVATE_KEY を secrets に置く: https://github.com/${ORG_REPO}#agent-app"
+		has_secret RELEASE_DEMO_LOGIN_USERNAME || has_secret RELEASE_DEMO_STORAGE_STATE \
+			|| todo "撮影する画面にログインが要るなら、RELEASE_DEMO_LOGIN_USERNAME / RELEASE_DEMO_LOGIN_PASSWORD (と .github/release-demo.yml の surface の login) か RELEASE_DEMO_STORAGE_STATE を secrets に置く"
 	fi
 else
 	[ "$REVIEW" != true ] || todo "secrets を置く: CLAUDE_CODE_OAUTH_TOKEN (または ANTHROPIC_API_KEY / OPENAI_API_KEY), REVIEWER_GH_APP_ID, REVIEWER_GH_APP_PRIVATE_KEY"
@@ -763,6 +942,7 @@ else
 		todo "secrets を置く: AGENT_GH_APP_ID, AGENT_GH_APP_PRIVATE_KEY"
 	fi
 	[ "$PROPOSER" != true ] || todo "secrets と variables を置く: CLAUDE_CODE_OAUTH_TOKEN (または ANTHROPIC_API_KEY / OPENAI_API_KEY), AGENT_WEBHOOK_SECRET, vars.AGENT_ORIGIN"
+	[ -z "$RELEASE_DEMO" ] || todo "secrets と variables を置く: CLAUDE_CODE_OAUTH_TOKEN (または ANTHROPIC_API_KEY / OPENAI_API_KEY), AGENT_WEBHOOK_SECRET, RELEASE_DEMO_S3_ACCESS_KEY_ID, RELEASE_DEMO_S3_SECRET_ACCESS_KEY, vars.AGENT_ORIGIN (ログインが要る画面なら RELEASE_DEMO_LOGIN_USERNAME / RELEASE_DEMO_LOGIN_PASSWORD)"
 fi
 
 ruleset_done=false

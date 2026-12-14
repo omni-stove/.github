@@ -118,9 +118,13 @@ Organization の Settings → Secrets and variables → Actions → New organiza
 | `AGENT_GH_APP_ID` / `AGENT_GH_APP_PRIVATE_KEY` | agent App の App ID / PEM。無いと自動修正・自動マージ・Unblock・Planner の起票は動かない |
 | `CLOUDFLARE_API_TOKEN` | Cloudflare Worker のデプロイ |
 | `AGENT_API_TOKEN` | Planner が agent の API を読むときの Bearer token (`agent-api-url` を渡すとき) |
-| `AGENT_WEBHOOK_SECRET` | Planner と Proposer が webhook に送る本文の HMAC-SHA256 の鍵 (Planner は `webhook-url` を渡すとき) |
+| `AGENT_WEBHOOK_SECRET` | Planner・Proposer・Release Demo が webhook に送る本文の HMAC-SHA256 の鍵 (Planner は `webhook-url` を渡すとき) |
+| `RELEASE_DEMO_S3_ACCESS_KEY_ID` / `RELEASE_DEMO_S3_SECRET_ACCESS_KEY` | Release Demo の動画の置き場 (R2 / S3) に書き込む認証情報 |
+| `RELEASE_DEMO_LOGIN_USERNAME` / `RELEASE_DEMO_LOGIN_PASSWORD` | Release Demo が撮影する画面へのログイン (`.github/release-demo.yml` の surface の `login` と使う)。要らなければ置かない |
+| `RELEASE_DEMO_STORAGE_STATE` | ログインの代わりに使う Playwright の storageState の JSON (任意) |
 
-Proposer は variable `AGENT_ORIGIN` (agent のオリジン) も使う。caller が `${{ vars.AGENT_ORIGIN }}/webhooks/proposals` に結果を返す。
+Proposer と Release Demo は variable `AGENT_ORIGIN` (agent のオリジン) も使う。caller が
+`${{ vars.AGENT_ORIGIN }}/webhooks/proposals` / `${{ vars.AGENT_ORIGIN }}/webhooks/release-demos` に結果を返す。
 
 ### ラベルと必須チェック
 
@@ -138,6 +142,7 @@ Proposer は variable `AGENT_ORIGIN` (agent のオリジン) も使う。caller 
 | `skip-autofix` | PR | その PR のレビュー指摘を自動修正しない (lint / test の修正は続ける) |
 | `force-autofix` | PR | opt-out していてもその PR のレビュー指摘を自動修正する |
 | `skip-automerge` | PR | CI Gate が通ってもその PR を自動マージしない |
+| `no-demo` | PR | Release Demo の動画に載せない (`.github/release-demo.yml` の `exclude.labels` で変えられる) |
 
 ruleset / branch protection の必須チェックには `ci / CI Gate` (`ci` は呼び出し側の job 名) だけを登録する。
 Lint / Test / Review の個別ジョブは登録しない (スキップ時に pending のまま残るため)。
@@ -163,6 +168,22 @@ Lint / Test / Review の個別ジョブは登録しない (スキップ時に pe
   `docs/design-decisions.md` (non-goals)・過去の `proposal` Issue を読んで改善提案を 0〜3 件作り、agent の webhook に返す
   (本文は `schemas/proposer-webhook.schema.json`)。Issue は agent が立てる。repo ごとの提案の方針は `.github/proposer.md` に書く
   (workflow ファイルと違い、agent の worker が普通の PR で直せる)。agent のトークンに **Actions: Read and write** が要る。
+- **Release Demo** (`--release-demo=<型>` で入る): リリースごとに、利用者向けの変更をまとめた短い動画の下書きを作り、
+  agent の webhook に返す (本文は `schemas/release-demo-webhook.schema.json`)。型はリリースのやり方で、caller の `on:` が変わる。
+
+  | 型 | 起動 | 前回の位置 |
+  | --- | --- | --- |
+  | `release` | Release の公開 (prerelease は除く) | 1 つ前の Release のタグ |
+  | `deploy` | `--environment` (既定 production) の deployment が success | 1 つ前の成功した deployment の SHA |
+  | `workflow` | `--release-workflow <name>` の run が success | 1 つ前の成功した run の head_sha |
+  | `tag` | `--tag-pattern` (既定 `*`) のタグの push | 1 つ前のタグ |
+
+  台本はエージェントが範囲の PR (surface と sources の repo) と surface のコードを読んで書き、Playwright で surface を撮影して
+  ffmpeg で `demo.mp4` / `poster.jpg` / `demo.gif` にまとめ、置き場の推測できないパス `drafts/<id>/` に上げる。
+  公開は agent が承認を取ってから同じ caller を `mode=publish` で dispatch し、`<product>/<version>/` にコピーする。
+  作り直しは `mode=draft` に `draft_id` と `instructions`、捨てるのは `mode=discard` に `draft_id`。
+  撮影先・見た目・除外・置き場は install.sh が雛形を書く `.github/release-demo.yml` に書く。surface / sources に別の repo を
+  書くなら、それらの repo に agent App を入れる。agent のトークンに **Actions: Read and write** が要る。
 - **Planner**: install.sh はまだ入れないので、`planner.yml` のヘッダーの呼び出し workflow を書き、
   `gh label create planning` でラベルを作る。
 

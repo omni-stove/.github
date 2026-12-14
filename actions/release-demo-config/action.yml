@@ -1,0 +1,27 @@
+name: Release Demo Config
+description: |
+  組織の repo の release-demo の設定 (既定 .github/release-demo.yml) を読み、既定値を埋めた JSON を返す。
+  誤りや未対応の設定 (render.engine: remotion、storage.kind: stream) なら失敗し、理由を
+  $RUNNER_TEMP/release-demo-error に残す (lib.sh)。ロジックとテストは config.sh / config.bats を参照。
+
+inputs:
+  config-file:
+    description: 設定ファイルの repo からの相対パス
+    required: false
+    default: ".github/release-demo.yml"
+
+outputs:
+  config:
+    description: 既定値を埋めた設定 (1 行の JSON)
+    value: ${{ steps.config.outputs.config }}
+
+runs:
+  using: composite
+  steps:
+    - name: Read release demo config
+      id: config
+      shell: bash
+      env:
+        CONFIG_FILE: ${{ inputs.config-file }}
+        GH_REPO: ${{ github.repository }}
+      run: bash "$GITHUB_ACTION_PATH/config.sh"
