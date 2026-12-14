@@ -18,7 +18,7 @@ STUB
   export GH_CMD="$BATS_TEST_TMPDIR/gh"
   export GITHUB_WORKSPACE="$BATS_TEST_TMPDIR/ws" GITHUB_OUTPUT="$BATS_TEST_TMPDIR/out"
   export GH_REPO=omni-stove/app
-  unset MAX_PROPOSALS PROPOSAL_LABEL DESIGN_DECISIONS_PATH
+  unset MAX_PROPOSALS PROPOSAL_LABEL
   mkdir -p "$GITHUB_WORKSPACE/.git/info"
   : > "$GITHUB_OUTPUT"
   cat > "$FIX/list.json" <<'JSON'
@@ -66,15 +66,10 @@ out() {
   out prompt | grep -qF 'Return up to 1 proposals'
 }
 
-@test "non-goals のファイルがあるときだけ先に読ませる" {
+@test "プロンプトに置き換え前の変数を残さない" {
   run bash "$SCRIPT"
-  ! out prompt | grep -qF 'design-decisions'
+  [ "$status" -eq 0 ]
   out prompt | grep -q '^Read the code'
-  : > "$GITHUB_OUTPUT"
-  mkdir -p "$GITHUB_WORKSPACE/docs"
-  echo '- 外部キャッシュは持たない' > "$GITHUB_WORKSPACE/docs/design-decisions.md"
-  run bash "$SCRIPT"
-  out prompt | grep -qF 'First read `docs/design-decisions.md`, the non-goals. Read the code'
   ! out prompt | grep -qF '${'
 }
 

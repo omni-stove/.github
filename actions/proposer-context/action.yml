@@ -15,10 +15,6 @@ inputs:
     description: 過去の提案 Issue に付いているラベル
     required: false
     default: "proposal"
-  design-decisions-path:
-    description: 設計で採らなかった案 (non-goals) を書いたファイルの repo からの相対パス
-    required: false
-    default: "docs/design-decisions.md"
   instructions-file:
     description: この repo の提案の方針を書いたファイルの repo からの相対パス。あればプロンプトの末尾に入れ、無ければ何もしない
     required: false
@@ -50,7 +46,6 @@ runs:
       env:
         MAX_PROPOSALS: ${{ inputs.max-proposals }}
         PROPOSAL_LABEL: ${{ inputs.proposal-label }}
-        DESIGN_DECISIONS_PATH: ${{ inputs.design-decisions-path }}
         INSTRUCTIONS_FILE: ${{ inputs.instructions-file }}
         GH_TOKEN: ${{ inputs.github-token }}
         GH_REPO: ${{ github.repository }}

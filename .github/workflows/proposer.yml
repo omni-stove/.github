@@ -1,6 +1,6 @@
 name: Proposer
 
-# コーディングエージェントがコードと non-goals と過去の提案を読んでリポジトリの改善提案を 0〜max-proposals 件作り、
+# コーディングエージェントがコードと過去の提案を読んでリポジトリの改善提案を 0〜max-proposals 件作り、
 # agent の webhook に返す reusable workflow。agent が平日の朝に GitHub API で caller を dispatch し、受け取った提案を
 # Issue に立ててチャンネルにカードを出す。この workflow は Issue を立てない。
 # 提案の形は schemas/proposer-result.schema.json、webhook の本文は schemas/proposer-webhook.schema.json。
@@ -17,9 +17,8 @@ name: Proposer
 #         webhook-url: ${{ vars.AGENT_ORIGIN }}/webhooks/proposals
 #       secrets: inherit
 #
-# エージェントに渡すのはリポジトリのコード、design-decisions-path (設計で採らなかった案、無ければ無し)、
-# proposal-label の付いた過去の Issue (open と closed の両方の題名・状態・閉じた理由)。
-# non-goals とぶつかる提案や過去と同じ提案をどう避けるかはエージェントに任せる。
+# エージェントに渡すのはリポジトリのコードと、proposal-label の付いた過去の Issue (open と closed の両方の題名・状態・閉じた理由)。
+# 過去と同じ提案をどう避けるかはエージェントに任せる。
 #
 # repo ごとの提案の方針 (「UI の見た目の提案は出さない」など) は instructions-file (既定 .github/proposer.md) に書く。
 # caller の with: に書かせないのは、workflow ファイルの変更には App の workflows 権限が要り、agent の worker が普通の PR で
@@ -45,10 +44,6 @@ on:
         description: agent が立てる提案 Issue のラベル。このラベルの付いた過去の Issue を読ませる
         type: string
         default: "proposal"
-      design-decisions-path:
-        description: 設計で採らなかった案 (non-goals) を書いたファイルの repo からの相対パス
-        type: string
-        default: "docs/design-decisions.md"
       instructions-file:
         description: この repo の提案の方針を書いたファイルの repo からの相対パス。checkout にあれば中身をエージェントに渡し、無ければ何もしない
         type: string
@@ -119,7 +114,6 @@ jobs:
         with:
           max-proposals: ${{ inputs.max-proposals }}
           proposal-label: ${{ inputs.proposal-label }}
-          design-decisions-path: ${{ inputs.design-decisions-path }}
           instructions-file: ${{ inputs.instructions-file }}
           github-token: ${{ github.token }}
 

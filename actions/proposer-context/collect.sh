@@ -7,7 +7,6 @@
 # 入力 (環境変数):
 #   MAX_PROPOSALS          - 提案の件数の上限 (0 以上の整数)
 #   PROPOSAL_LABEL         - 過去の提案 Issue のラベル
-#   DESIGN_DECISIONS_PATH  - non-goals を書いたファイルの repo からの相対パス
 #   INSTRUCTIONS_FILE      - この repo の提案の方針を書いたファイルの repo からの相対パス。あればプロンプトの末尾に入れる
 #   GH_REPO / GITHUB_WORKSPACE / GITHUB_OUTPUT
 #   GH_CMD                 - テスト用の差し替え
@@ -19,7 +18,6 @@ COMMENT_CHARS=500
 : "${GITHUB_OUTPUT:?GITHUB_OUTPUT is required}"
 max="${MAX_PROPOSALS:-3}"
 label="${PROPOSAL_LABEL:-proposal}"
-decisions="${DESIGN_DECISIONS_PATH:-docs/design-decisions.md}"
 instructions_file="${INSTRUCTIONS_FILE:-.github/proposer.md}"
 [[ "$max" =~ ^[0-9]+$ ]] || { echo "::error::max-proposals は 0 以上の整数 (got: ${max})" >&2; exit 1; }
 
@@ -52,9 +50,6 @@ fi
         "")
     end' > "$dir/past-proposals.md"
 
-read_decisions=""
-[ ! -f "$workspace/$decisions" ] || read_decisions="First read \`${decisions}\`, the non-goals. "
-
 policy=""
 if [ -f "$workspace/$instructions_file" ]; then
   # checkout の外を指すパス (.. や symlink) は読まない。エージェントの Read を checkout の中に絞るのと同じ理由。
@@ -68,7 +63,6 @@ fi
 prompt="$(cat "$SELF_DIR/prompts/propose.md")"
 [ -z "$policy" ] || prompt+=$'\n\n'"$policy"
 prompt="${prompt//'${MAX}'/$max}"
-prompt="${prompt//'${READ_DECISIONS}'/$read_decisions}"
 
 output dir "$dir"
 output prompt "$prompt"
