@@ -1,0 +1,63 @@
+name: Release Demo Check
+description: |
+  release-demo のエージェントの台本を検証し、撮影に進むか (render) と webhook に返す結果の途中まで (result) を返す。
+  載せうる PR が無いか、台本のシーンが空なら no_changes、エージェントの失敗や schema に合わない台本なら failed にする。
+  ロジックとテストは check.sh / check.bats を参照。
+
+inputs:
+  agent-outcome:
+    description: エージェントの step の outcome
+    required: true
+  structured:
+    description: エージェントの構造化出力
+    required: false
+    default: ""
+  count:
+    description: actions/release-demo-context の count
+    required: true
+  prs:
+    description: actions/release-demo-context の prs
+    required: false
+    default: "[]"
+  config:
+    description: actions/release-demo-config の config
+    required: true
+  base:
+    description: 範囲の base
+    required: true
+  head:
+    description: 範囲の head
+    required: true
+  version:
+    description: version
+    required: true
+  max-scenes:
+    description: シーンの数の上限
+    required: false
+    default: "6"
+
+outputs:
+  render:
+    description: true なら撮影に進む
+    value: ${{ steps.check.outputs.render }}
+  result:
+    description: webhook に返す結果の途中まで (1 行の JSON)
+    value: ${{ steps.check.outputs.result }}
+
+runs:
+  using: composite
+  steps:
+    - name: Check script
+      id: check
+      shell: bash
+      env:
+        AGENT_OUTCOME: ${{ inputs.agent-outcome }}
+        STRUCTURED: ${{ inputs.structured }}
+        COUNT: ${{ inputs.count }}
+        PRS: ${{ inputs.prs }}
+        CONFIG: ${{ inputs.config }}
+        BASE: ${{ inputs.base }}
+        HEAD: ${{ inputs.head }}
+        VERSION: ${{ inputs.version }}
+        MAX_SCENES: ${{ inputs.max-scenes }}
+      run: bash "$GITHUB_ACTION_PATH/check.sh"

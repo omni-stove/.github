@@ -1,0 +1,370 @@
+name: Release Demo
+
+# 組織のプロダクトのリリースごとに、利用者向けの変更をまとめた短い動画を作る reusable workflow。
+# caller は install.sh --release-demo=<型> が書く。型 (trigger) ごとに caller の on: と「前回の位置」が変わる。
+#
+#   release   release: published (prerelease は caller の if: で除く)。前回は 1 つ前の Release のタグ
+#   deploy    environment の deployment_status が success のとき。前回は 1 つ前の成功した deployment の SHA
+#   workflow  release-workflow の workflow_run が success で終わったとき。前回は 1 つ前の成功した run の head_sha
+#   tag       push: tags。前回は tag-pattern に合う 1 つ前のタグ
+#
+# どの型も base..head に揃えてから進む (actions/release-demo-context の range.sh)。mode は 3 つで、agent が
+# workflow_dispatch で選ぶ (自動の起動は draft)。結果はどれも webhook-url に
+# schemas/release-demo-webhook.schema.json の形で署名付きで返す。
+#
+#   draft    範囲の PR を集める → エージェントが台本 (schemas/release-demo-script.schema.json) を書く →
+#            撮影して組み立てる → 置き場の drafts/<推測できない id>/ に上げる。利用者向けの変更が無ければ no_changes
+#            draft-id と instructions を渡すと、前の下書きの台本を指示どおりに作り直す (前の下書きは消さない)
+#   publish  draft-id の下書きを <product>/<version>/ にコピーする (base / head は使わない)
+#   discard  draft-id の下書きを消す
+#
+#   on:
+#     release:
+#       types: [published]
+#     workflow_dispatch:
+#       inputs: { mode, base, head, draft_id, instructions }
+#   jobs:
+#     demo:
+#       if: github.event_name == 'workflow_dispatch' || !github.event.release.prerelease
+#       uses: omni-stove/.github/.github/workflows/release-demo.yml@main
+#       permissions:
+#         contents: read
+#         pull-requests: read
+#         deployments: read
+#         actions: read
+#       with:
+#         trigger: release
+#         mode: ${{ inputs.mode || 'draft' }}
+#         base: ${{ inputs.base }}
+#         head: ${{ inputs.head }}
+#         draft-id: ${{ inputs.draft_id }}
+#         instructions: ${{ inputs.instructions }}
+#         webhook-url: ${{ vars.AGENT_ORIGIN }}/webhooks/release-demos
+#       secrets: inherit
+#
+# プロダクトの単位・撮影先・見た目・除外・置き場は組織の repo の config-file (既定 .github/release-demo.yml) に書く。
+# 撮影するのは surface の repo だけで、sources の repo は同じ期間に merge した PR を台本の材料として読むだけ。
+# 他の repo を読むには agent App (AGENT_GH_APP_ID / AGENT_GH_APP_PRIVATE_KEY) がそれらの repo に要る。
+#
+# 秘密は使う job にだけ渡す。台本のエージェントには Read / Glob / Grep だけを渡し、Read も checkout の中に絞る
+# (actions/planner-context/read-deny.sh)。ログインの値は撮影の step にだけ、置き場の認証情報は置き場の step にだけ、
+# webhook の鍵は結果を返す job にだけ渡す。エージェントが書いた台本は撮影で、surface の URL と同じ origin にしか行かない。
+
+on:
+  workflow_call:
+    inputs:
+      trigger:
+        description: caller の型 (release | deploy | workflow | tag)
+        type: string
+        required: true
+      mode:
+        description: draft | publish | discard
+        type: string
+        default: "draft"
+      base:
+        description: mode=draft で、前回の位置 (commit / タグ)。空なら型から決める
+        type: string
+        default: ""
+      head:
+        description: mode=draft で、今回の位置 (commit / タグ)。空なら起動したイベント、それも無ければ最新のリリースの位置
+        type: string
+        default: ""
+      draft-id:
+        description: mode=publish / discard では対象の下書き、mode=draft では作り直す前の下書きの id
+        type: string
+        default: ""
+      instructions:
+        description: mode=draft で、作り直しの指示
+        type: string
+        default: ""
+      webhook-url:
+        description: 結果を POST する agent の webhook
+        type: string
+        required: true
+      config-file:
+        description: 設定ファイルの repo からの相対パス
+        type: string
+        default: ".github/release-demo.yml"
+      environment:
+        description: trigger=deploy で見る environment
+        type: string
+        default: "production"
+      release-workflow:
+        description: trigger=workflow で見る release workflow の名前かファイル名
+        type: string
+        default: ""
+      tag-pattern:
+        description: リリースのタグの glob (trigger=tag の位置と、version に使う head のタグ)
+        type: string
+        default: "*"
+      max-scenes:
+        description: シーンの数の上限
+        type: number
+        default: 6
+      provider:
+        description: 台本を書く provider (claude | codex)
+        type: string
+        default: "claude"
+      tier:
+        description: モデルの tier (max | high | medium | low)
+        type: string
+        default: "high"
+      model:
+        description: モデルを直接指定する (空なら tier から解決する)
+        type: string
+        default: ""
+      effort:
+        description: 推論 effort (low | medium | high | xhigh | max)。空なら provider の既定値
+        type: string
+        default: ""
+      allowed-bots:
+        description: bot が起動しても動く bot 名 (カンマ区切り)。agent は App で dispatch するので、その bot を含める
+        type: string
+        default: "*"
+      timeout-minutes:
+        description: 台本の job と撮影の job のタイムアウト (分)
+        type: number
+        default: 30
+    secrets:
+      CLAUDE_CODE_OAUTH_TOKEN:
+        required: false
+      ANTHROPIC_API_KEY:
+        required: false
+      OPENAI_API_KEY:
+        required: false
+      AGENT_WEBHOOK_SECRET:
+        required: false
+      AGENT_GH_APP_ID:
+        required: false
+      AGENT_GH_APP_PRIVATE_KEY:
+        required: false
+      RELEASE_DEMO_S3_ACCESS_KEY_ID:
+        required: false
+      RELEASE_DEMO_S3_SECRET_ACCESS_KEY:
+        required: false
+      RELEASE_DEMO_LOGIN_USERNAME:
+        required: false
+      RELEASE_DEMO_LOGIN_PASSWORD:
+        required: false
+      RELEASE_DEMO_STORAGE_STATE:
+        required: false
+
+jobs:
+  script:
+    name: Script
+    if: inputs.mode == 'draft'
+    runs-on: ubuntu-latest
+    timeout-minutes: ${{ inputs.timeout-minutes }}
+    permissions:
+      contents: read
+      pull-requests: read
+      deployments: read
+      actions: read
+    env:
+      HAS_AGENT_APP: ${{ secrets.AGENT_GH_APP_ID != '' && secrets.AGENT_GH_APP_PRIVATE_KEY != '' }}
+    outputs:
+      result: ${{ steps.check.outputs.result }}
+      render: ${{ steps.check.outputs.render }}
+      config: ${{ steps.config.outputs.config }}
+      usage: ${{ steps.agent.outputs.usage }}
+      error: ${{ steps.error.outputs.error }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Read config
+        id: config
+        uses: omni-stove/.github/actions/release-demo-config@main
+        with:
+          config-file: ${{ inputs.config-file }}
+
+      # 他の repo の PR と surface のコードを読むためだけのトークンなので、読み取りに絞る。
+      - name: Generate agent App token
+        id: app
+        if: env.HAS_AGENT_APP == 'true'
+        uses: actions/create-github-app-token@v3
+        with:
+          app-id: ${{ secrets.AGENT_GH_APP_ID }}
+          private-key: ${{ secrets.AGENT_GH_APP_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+          permission-contents: read
+          permission-pull-requests: read
+
+      - name: Collect inputs
+        id: context
+        uses: omni-stove/.github/actions/release-demo-context@main
+        with:
+          config: ${{ steps.config.outputs.config }}
+          trigger: ${{ inputs.trigger }}
+          base: ${{ inputs.base }}
+          head: ${{ inputs.head }}
+          tag-pattern: ${{ inputs.tag-pattern }}
+          environment: ${{ inputs.environment }}
+          release-workflow: ${{ inputs.release-workflow }}
+          max-scenes: ${{ inputs.max-scenes }}
+          draft-id: ${{ inputs.draft-id }}
+          instructions: ${{ inputs.instructions }}
+          github-token: ${{ github.token }}
+          read-token: ${{ steps.app.outputs.token || github.token }}
+
+      # 失敗しても結果を返せるよう、ここでは止めない (Check が failed にする)。
+      - name: Write script
+        id: agent
+        if: steps.context.outputs.count != '0'
+        continue-on-error: true
+        uses: omni-stove/.github/actions/agent-run@main
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+        with:
+          github-token: ${{ github.token }}
+          provider: ${{ inputs.provider }}
+          tier: ${{ inputs.tier }}
+          model: ${{ inputs.model }}
+          effort: ${{ inputs.effort }}
+          allowed-bots: ${{ inputs.allowed-bots }}
+          allowed-tools: "Read,Glob,Grep"
+          disallowed-tools: "Bash,Edit,Write,NotebookEdit,WebFetch,WebSearch,Task,Agent,TodoWrite,Skill"
+          permission-profile: read-only
+          settings: ${{ steps.context.outputs.settings }}
+          json-schema: ${{ steps.context.outputs.schema }}
+          prompt: ${{ steps.context.outputs.prompt }}
+
+      - name: Check script
+        id: check
+        uses: omni-stove/.github/actions/release-demo-check@main
+        with:
+          agent-outcome: ${{ steps.agent.outcome }}
+          structured: ${{ steps.agent.outputs.structured-output }}
+          count: ${{ steps.context.outputs.count }}
+          prs: ${{ steps.context.outputs.prs }}
+          config: ${{ steps.config.outputs.config }}
+          base: ${{ steps.context.outputs.base }}
+          head: ${{ steps.context.outputs.head }}
+          version: ${{ steps.context.outputs.version }}
+          max-scenes: ${{ inputs.max-scenes }}
+
+      - name: Collect error
+        id: error
+        if: failure()
+        run: |
+          d="EOF_$(openssl rand -hex 8)"
+          printf 'error<<%s\n%s\n%s\n' "$d" "$(cat "$RUNNER_TEMP/release-demo-error" 2>/dev/null || true)" "$d" >> "$GITHUB_OUTPUT"
+
+  render:
+    name: Render
+    needs: script
+    if: needs.script.outputs.render == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: ${{ inputs.timeout-minutes }}
+    permissions:
+      contents: read
+    outputs:
+      result: ${{ steps.store.outputs.result }}
+      error: ${{ steps.error.outputs.error }}
+    steps:
+      # look.logo が repo のパスのときに読む。
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Render video
+        id: render
+        uses: omni-stove/.github/actions/release-demo-render@main
+        env:
+          RELEASE_DEMO_STORAGE_STATE: ${{ secrets.RELEASE_DEMO_STORAGE_STATE }}
+          RELEASE_DEMO_LOGIN_USERNAME: ${{ secrets.RELEASE_DEMO_LOGIN_USERNAME }}
+          RELEASE_DEMO_LOGIN_PASSWORD: ${{ secrets.RELEASE_DEMO_LOGIN_PASSWORD }}
+        with:
+          config: ${{ needs.script.outputs.config }}
+          result: ${{ needs.script.outputs.result }}
+
+      - name: Upload draft
+        id: store
+        uses: omni-stove/.github/actions/release-demo-store@main
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.RELEASE_DEMO_S3_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.RELEASE_DEMO_S3_SECRET_ACCESS_KEY }}
+        with:
+          op: draft
+          config: ${{ needs.script.outputs.config }}
+          result: ${{ needs.script.outputs.result }}
+          out-dir: ${{ steps.render.outputs.out-dir }}
+
+      - name: Collect error
+        id: error
+        if: failure()
+        run: |
+          d="EOF_$(openssl rand -hex 8)"
+          printf 'error<<%s\n%s\n%s\n' "$d" "$(cat "$RUNNER_TEMP/release-demo-error" 2>/dev/null || true)" "$d" >> "$GITHUB_OUTPUT"
+
+  store:
+    name: Store
+    if: inputs.mode == 'publish' || inputs.mode == 'discard'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    outputs:
+      result: ${{ steps.store.outputs.result }}
+      error: ${{ steps.error.outputs.error }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 1
+          persist-credentials: false
+          sparse-checkout: ${{ inputs.config-file }}
+          sparse-checkout-cone-mode: false
+
+      - name: Read config
+        id: config
+        uses: omni-stove/.github/actions/release-demo-config@main
+        with:
+          config-file: ${{ inputs.config-file }}
+
+      - name: ${{ inputs.mode == 'publish' && 'Publish draft' || 'Discard draft' }}
+        id: store
+        uses: omni-stove/.github/actions/release-demo-store@main
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.RELEASE_DEMO_S3_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.RELEASE_DEMO_S3_SECRET_ACCESS_KEY }}
+        with:
+          op: ${{ inputs.mode }}
+          config: ${{ steps.config.outputs.config }}
+          draft-id: ${{ inputs.draft-id }}
+
+      - name: Collect error
+        id: error
+        if: failure()
+        run: |
+          d="EOF_$(openssl rand -hex 8)"
+          printf 'error<<%s\n%s\n%s\n' "$d" "$(cat "$RUNNER_TEMP/release-demo-error" 2>/dev/null || true)" "$d" >> "$GITHUB_OUTPUT"
+
+  report:
+    name: Report
+    needs: [script, render, store]
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - uses: omni-stove/.github/actions/release-demo-report@main
+        env:
+          AGENT_WEBHOOK_SECRET: ${{ secrets.AGENT_WEBHOOK_SECRET }}
+        with:
+          mode: ${{ inputs.mode }}
+          trigger: ${{ inputs.trigger }}
+          draft-id: ${{ inputs.draft-id }}
+          script-result: ${{ needs.script.outputs.result }}
+          script-error: ${{ needs.script.outputs.error }}
+          render: ${{ needs.script.outputs.render }}
+          render-result: ${{ needs.render.outputs.result }}
+          render-error: ${{ needs.render.outputs.error }}
+          store-result: ${{ needs.store.outputs.result }}
+          store-error: ${{ needs.store.outputs.error }}
+          usage: ${{ needs.script.outputs.usage }}
+          webhook-url: ${{ inputs.webhook-url }}

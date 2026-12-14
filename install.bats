@@ -735,3 +735,81 @@ YAML
   [[ "$output" == *"variable	AGENT_ORIGIN"* ]]
   [[ "$output" != *"todo	gh variable set AGENT_ORIGIN"* ]]
 }
+
+@test "--release-demo=release writes the caller dispatched by the agent, the config template, the label and the secrets todos" {
+  run bash "$SCRIPT" --release-demo=release --ref v1
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"created	.github/workflows/release-demo.yml"* ]]
+  [[ "$output" == *"created	.github/release-demo.yml"* ]]
+  f=.github/workflows/release-demo.yml
+  grep -qx "    uses: omni-stove/.github/.github/workflows/release-demo.yml@v1" "$f"
+  grep -qx "  release:" "$f"
+  grep -qx "    types: \[published\]" "$f"
+  grep -qx "  workflow_dispatch:" "$f"
+  grep -qxF "    if: github.event_name == 'workflow_dispatch' || !github.event.release.prerelease" "$f"
+  for input in mode base head draft_id instructions; do grep -qx "      ${input}:" "$f"; done
+  grep -qx "      trigger: release" "$f"
+  grep -qxF "      mode: \${{ inputs.mode || 'draft' }}" "$f"
+  grep -qxF '      draft-id: ${{ inputs.draft_id }}' "$f"
+  grep -qxF '      webhook-url: ${{ vars.AGENT_ORIGIN }}/webhooks/release-demos' "$f"
+  ! grep -q "environment:\|release-workflow:\|tag-pattern:" "$f"
+  grep -qx "    secrets: inherit" "$f"
+  grep -qx "  bucket: \"\"" .github/release-demo.yml
+  grep -q "label create no-demo --color c5def5" "$GH_LOG"
+  [[ "$output" == *"todo	gh secret set RELEASE_DEMO_S3_ACCESS_KEY_ID"* ]]
+  [[ "$output" == *"todo	gh secret set AGENT_WEBHOOK_SECRET"* ]]
+  [[ "$output" == *"todo	gh variable set AGENT_ORIGIN"* ]]
+  [[ "$output" == *"todo	.github/release-demo.yml に product"* ]]
+}
+
+@test "--release-demo keeps the type, edited with: values and the config on update, and switches the type's on: and keys" {
+  run bash "$SCRIPT" --release-demo=deploy --environment prod
+  [ "$status" -eq 0 ]
+  f=.github/workflows/release-demo.yml
+  grep -qx "  deployment_status:" "$f"
+  grep -qF "github.event.deployment.environment == 'prod')" "$f"
+  grep -qx '      environment: "prod"' "$f"
+  echo "# edited" >> .github/release-demo.yml
+  awk '$0 == "      provider: \"claude\"" { print; print "      max-scenes: 3"; next } 1' "$f" > tmp && mv tmp "$f"
+  run bash "$SCRIPT"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"kept	.github/release-demo.yml"* ]]
+  grep -qx "# edited" .github/release-demo.yml
+  grep -qx '      environment: "prod"' "$f"
+  grep -qx '      max-scenes: 3' "$f"
+  run bash "$SCRIPT" --release-demo tag --tag-pattern 'v*'
+  [ "$status" -eq 0 ]
+  grep -qx '    tags: \["v\*"\]' "$f"
+  grep -qx '      tag-pattern: "v\*"' "$f"
+  ! grep -q "environment\|deployment_status\|    if:" "$f"
+  grep -qx '      max-scenes: 3' "$f"
+}
+
+@test "--release-demo=workflow needs the release workflow's name and runs on its successful runs" {
+  run bash "$SCRIPT" --release-demo=workflow
+  [ "$status" -eq 2 ]
+  [[ "$output" == *"--release-workflow"* ]]
+  run bash "$SCRIPT" --release-demo=workflow --release-workflow Release
+  [ "$status" -eq 0 ]
+  f=.github/workflows/release-demo.yml
+  grep -qx '    workflows: \["Release"\]' "$f"
+  grep -qx '    types: \[completed\]' "$f"
+  grep -qF "github.event.workflow_run.conclusion == 'success'" "$f"
+  grep -qx '      release-workflow: "Release"' "$f"
+  run bash "$SCRIPT" --release-demo=nightly
+  [ "$status" -eq 2 ]
+}
+
+@test "without --release-demo writes nothing for it, and finds its secrets when set" {
+  run bash "$SCRIPT"
+  [ ! -e .github/workflows/release-demo.yml ]
+  [ ! -e .github/release-demo.yml ]
+  ! grep -q "label create no-demo" "$GH_LOG"
+  GH_REPO_SECRETS="CLAUDE_CODE_OAUTH_TOKEN AGENT_WEBHOOK_SECRET RELEASE_DEMO_S3_ACCESS_KEY_ID RELEASE_DEMO_S3_SECRET_ACCESS_KEY RELEASE_DEMO_LOGIN_USERNAME AGENT_GH_APP_ID AGENT_GH_APP_PRIVATE_KEY" \
+    GH_VARIABLES=AGENT_ORIGIN run bash "$SCRIPT" --release-demo=tag
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"secret	RELEASE_DEMO_S3_ACCESS_KEY_ID / RELEASE_DEMO_S3_SECRET_ACCESS_KEY"* ]]
+  [[ "$output" != *"todo	gh secret set RELEASE_DEMO_S3"* ]]
+  [[ "$output" != *"agent App の AGENT_GH_APP_ID"* ]]
+  [[ "$output" != *"RELEASE_DEMO_STORAGE_STATE を secrets"* ]]
+}

@@ -1,0 +1,54 @@
+name: Release Demo Render
+description: |
+  release-demo の台本から動画を作る。ui のシーンは Playwright で surface を操作して録画し、card のシーンと
+  撮影に失敗した ui のシーンは文字と図のカードにして、ffmpeg で demo.mp4 / poster.jpg / demo.gif にまとめる。
+  Node・ffmpeg・日本語のフォント・Chromium をここで入れる。ロジックは render.mjs、検証は lib.test.mjs を参照。
+
+  ログインの値は with ではなく env で受ける (composite action は secrets を直接参照できないため):
+    env:
+      RELEASE_DEMO_STORAGE_STATE                                  (任意。Playwright の storageState の JSON)
+      RELEASE_DEMO_LOGIN_USERNAME / RELEASE_DEMO_LOGIN_PASSWORD   (任意。設定の surface の login で入力する値)
+
+inputs:
+  config:
+    description: actions/release-demo-config の config
+    required: true
+  result:
+    description: actions/release-demo-check の result
+    required: true
+
+outputs:
+  out-dir:
+    description: demo.mp4 / poster.jpg / demo.gif / fallbacks.json を置いたディレクトリ
+    value: ${{ steps.render.outputs.out-dir }}
+
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-node@v6
+      with:
+        node-version: 24
+
+    - name: Install ffmpeg and fonts
+      shell: bash
+      run: |
+        sudo apt-get update -qq
+        sudo apt-get install -y -qq ffmpeg fonts-noto-cjk >/dev/null
+
+    - name: Install Playwright
+      shell: bash
+      working-directory: ${{ github.action_path }}
+      run: |
+        npm ci --no-audit --no-fund
+        npx playwright install --with-deps chromium
+
+    - name: Render
+      id: render
+      shell: bash
+      env:
+        CONFIG: ${{ inputs.config }}
+        RESULT: ${{ inputs.result }}
+      run: |
+        export OUT_DIR="$RUNNER_TEMP/release-demo"
+        node "$GITHUB_ACTION_PATH/render.mjs"
+        echo "out-dir=$OUT_DIR" >> "$GITHUB_OUTPUT"

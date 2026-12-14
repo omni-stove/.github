@@ -1,0 +1,47 @@
+name: Release Demo Store
+description: |
+  release-demo の動画をオブジェクトストレージ (R2 / S3) に置く。op が draft なら drafts/<推測できない id>/ に上げ、
+  publish なら下書きを <product>/<version>/ にコピーし、discard なら下書きを消す。
+  webhook に返す結果 (schemas/release-demo-webhook.schema.json の一部) を返す。
+  ロジックとテストは store.sh / store.bats を参照。
+
+  認証情報は with ではなく env AWS_ACCESS_KEY_ID / AWS_SECRET_ACCESS_KEY で受ける (composite action は secrets を直接参照できないため)。
+
+inputs:
+  op:
+    description: draft | publish | discard
+    required: true
+  config:
+    description: actions/release-demo-config の config
+    required: true
+  draft-id:
+    description: publish / discard する下書きの id
+    required: false
+    default: ""
+  result:
+    description: op が draft のとき、actions/release-demo-check の result
+    required: false
+    default: ""
+  out-dir:
+    description: op が draft のとき、actions/release-demo-render の出力ディレクトリ
+    required: false
+    default: ""
+
+outputs:
+  result:
+    description: webhook に返す結果 (1 行の JSON)
+    value: ${{ steps.store.outputs.result }}
+
+runs:
+  using: composite
+  steps:
+    - name: Store release demo
+      id: store
+      shell: bash
+      env:
+        OP: ${{ inputs.op }}
+        CONFIG: ${{ inputs.config }}
+        DRAFT_ID: ${{ inputs.draft-id }}
+        RESULT: ${{ inputs.result }}
+        OUT_DIR: ${{ inputs.out-dir }}
+      run: bash "$GITHUB_ACTION_PATH/store.sh"
