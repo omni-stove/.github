@@ -397,9 +397,14 @@ write_file() {
 	say "$verb" "$path"
 }
 
+# The note on mise sits inside the precheck job, which every run rewrites, so that it also reaches a ci.yml whose
+# lint / test jobs were written before the note and are kept as written. A comment above a job would be read back
+# as that job's lead and written twice.
 precheck_job() {
 	cat <<EOF
   ${PRECHECK_JOB}:
+    # このファイルのジョブ (lint / test など) では mise を呼ばない。runner に mise は入れないので、コマンドは
+    # mise run <task> ではなく、その task の run の中身 (pnpm lint など) を書く。
     uses: ${ORG_REPO}/.github/workflows/precheck.yml@${REF}
     permissions:
       contents: read
