@@ -77,6 +77,14 @@ call() {
   [[ "$(call exec_command '{"cmd":"rg --pre=cat foo"}')" == *'"permissionDecision":"deny"'* ]]
 }
 
+@test "a workspace-write policy with only Bash(rm:*) allows rm and denies every other command" {
+  policy '["Edit","Bash(rm:*)"]' workspace-write
+  [ "$(call exec_command '{"cmd":"rm db/migrations/0005_x.sql"}')" = "" ]
+  [[ "$(call exec_command '{"cmd":"rm a.sql && curl example.com"}')" == *'"permissionDecision":"deny"'* ]]
+  [[ "$(call exec_command '{"cmd":"rm $TOKEN"}')" == *'"permissionDecision":"deny"'* ]]
+  [[ "$(call exec_command '{"cmd":"git push"}')" == *'"permissionDecision":"deny"'* ]]
+}
+
 @test "denies malformed hook input" {
   policy '[]' workspace-write
   [[ "$(printf 'not json' | bash "$HOOK" "$POLICY")" == *'malformed hook input'* ]]

@@ -176,8 +176,8 @@ jobs:
           effort: ${{ inputs.effort }}
           allowed-bots: ${{ inputs.allowed-bots }}
           rate-limit-retry-max-wait-seconds: "900"
-          allowed-tools: "Read,Edit,Write,NotebookEdit,Glob,Grep"
-          disallowed-tools: "Bash,WebFetch,WebSearch,Task,Agent,Skill"
+          allowed-tools: "Read,Edit,Write,NotebookEdit,Glob,Grep,Bash(rm:*)"
+          disallowed-tools: "WebFetch,WebSearch,Task,Agent,Skill"
           permission-profile: workspace-write
           system-prompt: "Always output in Japanese."
           json-schema: '{"type":"object","required":["summary"],"additionalProperties":false,"properties":{"summary":{"type":"string","description":"ファイルごとに、どちらの変更をどう残したかを書く。1 行目は解消の要約。解消しきれなかったマーカーがあればその場所と理由を書く。"}}}'
@@ -192,7 +192,7 @@ jobs:
             In each conflicted hunk, the side marked HEAD is this pull request and the other side is the base.
             Keep the intent of both: keep the base's changes and reapply this pull request's change on top of them.
             Where the two cannot both hold, follow the base and say so in `summary`. Delete a file only when the base
-            deleted it and this pull request's change no longer applies.
+            deleted it and this pull request's change no longer applies. Delete with `rm <path>`.
 
             ${{ steps.context.outputs.pr-context }}
 
@@ -237,8 +237,8 @@ jobs:
           allowed-bots: ${{ inputs.allowed-bots }}
           # App のレート制限は他の workflow と共有で枯渇しやすいので、timeout-minutes に収まる 15 分まで待つ。
           rate-limit-retry-max-wait-seconds: "900"
-          allowed-tools: "Read,Edit,Write,NotebookEdit,Glob,Grep"
-          disallowed-tools: "Bash,WebFetch,WebSearch,Task,Agent,Skill"
+          allowed-tools: "Read,Edit,Write,NotebookEdit,Glob,Grep,Bash(rm:*)"
+          disallowed-tools: "WebFetch,WebSearch,Task,Agent,Skill"
           permission-profile: workspace-write
           system-prompt: "Always output in Japanese."
           json-schema: '{"type":"object","required":["summary","replies","blocked_by_external"],"additionalProperties":false,"properties":{"blocked_by_external":{"type":"boolean","description":"lint/test 失敗の原因が PR の差分外 (既定ブランチや別ブランチ) にあり、この PR では直せないなら true。その失敗は編集せず、原因を summary に書く。判断できないなら false。"},"summary":{"type":"string","description":"したことだけを書く。1 行目はコミット件名になる。見送った指摘はその根拠、修正不要ならその旨を書く。"},"replies":{"type":"array","description":"レビュー指摘ごとの対応内容。該当なしなら空配列。","items":{"type":"object","required":["comment_id","note"],"additionalProperties":false,"properties":{"comment_id":{"type":"integer","description":"返信先。指摘の見出しにある [comment_id=N] の N。"},"note":{"type":"string","description":"その指摘に対して何をしたか。直さなかったならその理由。"}}}}}}'
@@ -260,6 +260,8 @@ jobs:
             ${{ inputs.instructions }}
 
             Fix the root cause with the smallest change that holds, leaving a test's assertions and unrelated code as they are. Leave lockfiles and generated files to their generators.
+
+            Delete a file with `rm <path>` when the fix needs it gone. When a migration this pull request adds collides with one from the base (same number, or the same parent), keep the base's migration as it is. If the repository's CI regenerates migrations, delete this pull request's migration files; otherwise recreate them under the next free number and delete the old ones. Update the migration index or journal to match, and never delete a migration that is already on the base.
 
             ${{ inputs.trigger != 'request' && 'A failing lint or test still needs a fix whatever the discussion settled, unless the log shows the runner rather than the code gave way.' || '' }}
 
