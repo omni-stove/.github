@@ -10,6 +10,7 @@ AUTO_MERGE=""
 ISSUE_WORKER=false
 UNBLOCK=false
 PROPOSER=false
+INVESTIGATOR=false
 RELEASE_DEMO=""
 DEMO_ENVIRONMENT=""
 RELEASE_WORKFLOW=""
@@ -36,6 +37,7 @@ usage: install.sh [options]
   --issue-worker       issue-worker.yml (Issue にラベルを付けるとエージェントが PR を作る) も入れ、prototype / implementation / security ラベルを作る (既にあれば指定しなくても更新する)
   --unblock            unblock.yml (Issue が閉じたら、それを待っていた sub-issue に Issue Worker のラベルを付ける) も入れる (既にあれば指定しなくても更新する)
   --proposer           proposer.yml (agent が dispatch すると、エージェントが改善提案を作って agent の webhook に返す) も入れ、proposal ラベルを作る (既にあれば指定しなくても更新する)
+  --investigator       investigator.yml (agent が質問を dispatch すると、エージェントがコードを読んで答えを agent の webhook に返す) も入れる (既にあれば指定しなくても更新する)
   --release-demo=<型>  release-demo.yml (リリースごとに利用者向けの変更をまとめた動画の下書きを作り、agent の webhook に返す) と
                        設定の雛形 .github/release-demo.yml を入れ、no-demo ラベルを作る (既にあれば指定しなくても更新する)。
                        型はリリースのやり方: release (Release の公開) | deploy (本番の deployment の成功) |
@@ -60,6 +62,7 @@ while [ $# -gt 0 ]; do
 		--issue-worker) ISSUE_WORKER=true; shift ;;
 		--unblock) UNBLOCK=true; shift ;;
 		--proposer) PROPOSER=true; shift ;;
+		--investigator) INVESTIGATOR=true; shift ;;
 		--release-demo=*) RELEASE_DEMO="${1#*=}"; shift ;;
 		--release-demo) RELEASE_DEMO="${2:?--release-demo には release / deploy / workflow / tag を指定する}"; shift 2 ;;
 		--environment) DEMO_ENVIRONMENT="${2:?--environment には environment の名前を指定する}"; shift 2 ;;
@@ -253,10 +256,12 @@ EXISTING_ISSUE_WORKER="$(existing_ours .github/workflows/issue-worker.yml)"
 EXISTING_UNBLOCK="$(existing_ours .github/workflows/unblock.yml)"
 EXISTING_FIX_REQUEST="$(existing_ours .github/workflows/fix-request.yml)"
 EXISTING_PROPOSER="$(existing_ours .github/workflows/proposer.yml)"
+EXISTING_INVESTIGATOR="$(existing_ours .github/workflows/investigator.yml)"
 EXISTING_RELEASE_DEMO="$(existing_ours .github/workflows/release-demo.yml)"
 [ ! -e .github/workflows/issue-worker.yml ] || ISSUE_WORKER=true
 [ ! -e .github/workflows/unblock.yml ] || UNBLOCK=true
 [ ! -e .github/workflows/proposer.yml ] || PROPOSER=true
+[ ! -e .github/workflows/investigator.yml ] || INVESTIGATOR=true
 [ -n "$RELEASE_DEMO" ] || RELEASE_DEMO="$(scalar "$(pick "$EXISTING_RELEASE_DEMO" trigger "")")"
 case "$RELEASE_DEMO" in
 	"" | release | deploy | workflow | tag) ;;
@@ -273,7 +278,7 @@ if [ -n "$RELEASE_DEMO" ]; then
 fi
 
 if [ -z "$REF" ]; then
-	for f in "$EXISTING_CI" "$EXISTING_HOTFIX" "$EXISTING_AUTO_MERGE" "$EXISTING_ISSUE_WORKER" "$EXISTING_UNBLOCK" "$EXISTING_FIX_REQUEST" "$EXISTING_PROPOSER" "$EXISTING_RELEASE_DEMO"; do
+	for f in "$EXISTING_CI" "$EXISTING_HOTFIX" "$EXISTING_AUTO_MERGE" "$EXISTING_ISSUE_WORKER" "$EXISTING_UNBLOCK" "$EXISTING_FIX_REQUEST" "$EXISTING_PROPOSER" "$EXISTING_INVESTIGATOR" "$EXISTING_RELEASE_DEMO"; do
 		[ -n "$f" ] || continue
 		REF="$(existing_ref "$f")"
 		[ -z "$REF" ] || break
@@ -733,6 +738,37 @@ $(with_block "$EXISTING_PROPOSER" "" \
 EOF
 fi
 
+if [ "$INVESTIGATOR" = true ]; then
+	write_file .github/workflows/investigator.yml <<EOF
+name: Investigator
+
+on:
+  workflow_dispatch:
+    inputs:
+      question:
+        description: 質問 (Actions のログに残るので、顧客の名前や連絡先を入れない)
+        type: string
+        required: true
+      investigation-id:
+        description: 質問の id。agent の webhook にそのまま返す
+        type: string
+        required: true
+
+jobs:
+  investigate:
+    uses: ${ORG_REPO}/.github/workflows/investigator.yml@${REF}
+    permissions:
+      contents: read
+    with:
+$(with_block "$EXISTING_INVESTIGATOR" "" \
+	'question=${{ inputs.question }}' \
+	'investigation-id=${{ inputs.investigation-id }}' \
+	'webhook-url=${{ vars.AGENT_ORIGIN }}/webhooks/investigations' \
+	"provider=\"${PROVIDER}\"")
+    secrets: inherit
+EOF
+fi
+
 if [ -n "$RELEASE_DEMO" ]; then
 	case "$RELEASE_DEMO" in
 		release)
@@ -903,7 +939,7 @@ if [ "$GH_OK" = true ]; then
 	owner="${REPO%%/*}"
 	secrets="$( { gh secret list --json name -q '.[].name' 2>/dev/null; gh secret list --org "$owner" --json name -q '.[].name' 2>/dev/null; } | sort -u || true)"
 	has_secret() { printf '%s\n' "$secrets" | grep -qx "$1"; }
-	if [ "$REVIEW" = true ] || [ "$ISSUE_WORKER" = true ] || [ "$FIX" = true ] || [ "$PROPOSER" = true ] || [ -n "$RELEASE_DEMO" ]; then
+	if [ "$REVIEW" = true ] || [ "$ISSUE_WORKER" = true ] || [ "$FIX" = true ] || [ "$PROPOSER" = true ] || [ "$INVESTIGATOR" = true ] || [ -n "$RELEASE_DEMO" ]; then
 		if [ "$PROVIDER" = codex ]; then
 			has_secret OPENAI_API_KEY && say secret "OPENAI_API_KEY" || todo "gh secret set OPENAI_API_KEY (organization secret でもよい)"
 		else
@@ -919,12 +955,12 @@ if [ "$GH_OK" = true ]; then
 		{ has_secret AGENT_GH_APP_ID && has_secret AGENT_GH_APP_PRIVATE_KEY; } && say secret "AGENT_GH_APP_ID / AGENT_GH_APP_PRIVATE_KEY" \
 			|| todo "PR を作り自動修正を push する agent 用 GitHub App (reviewer とは別) の AGENT_GH_APP_ID / AGENT_GH_APP_PRIVATE_KEY を secrets に置く (無いと Issue Worker の PR で CI が起動せず、自動修正も自動マージも Unblock も動かない): https://github.com/${ORG_REPO}#agent-app"
 	fi
-	if [ "$PROPOSER" = true ] || [ -n "$RELEASE_DEMO" ]; then
+	if [ "$PROPOSER" = true ] || [ "$INVESTIGATOR" = true ] || [ -n "$RELEASE_DEMO" ]; then
 		has_secret AGENT_WEBHOOK_SECRET && say secret "AGENT_WEBHOOK_SECRET" \
 			|| todo "gh secret set AGENT_WEBHOOK_SECRET (agent の webhook の署名の鍵。organization secret でもよい)"
 		variables="$( { gh variable list --json name -q '.[].name' 2>/dev/null; gh variable list --org "$owner" --json name -q '.[].name' 2>/dev/null; } | sort -u || true)"
 		printf '%s\n' "$variables" | grep -qx AGENT_ORIGIN && say variable "AGENT_ORIGIN" \
-			|| todo "gh variable set AGENT_ORIGIN (agent のオリジン。proposer.yml / release-demo.yml が \${{ vars.AGENT_ORIGIN }}/webhooks/... に結果を返す。organization variable でもよい)"
+			|| todo "gh variable set AGENT_ORIGIN (agent のオリジン。proposer.yml / investigator.yml / release-demo.yml が \${{ vars.AGENT_ORIGIN }}/webhooks/... に結果を返す。organization variable でもよい)"
 	fi
 	if [ -n "$RELEASE_DEMO" ]; then
 		{ has_secret RELEASE_DEMO_S3_ACCESS_KEY_ID && has_secret RELEASE_DEMO_S3_SECRET_ACCESS_KEY; } && say secret "RELEASE_DEMO_S3_ACCESS_KEY_ID / RELEASE_DEMO_S3_SECRET_ACCESS_KEY" \
@@ -941,7 +977,7 @@ else
 	elif [ "$AUTO_MERGE" = true ] || [ "$UNBLOCK" = true ]; then
 		todo "secrets を置く: AGENT_GH_APP_ID, AGENT_GH_APP_PRIVATE_KEY"
 	fi
-	[ "$PROPOSER" != true ] || todo "secrets と variables を置く: CLAUDE_CODE_OAUTH_TOKEN (または ANTHROPIC_API_KEY / OPENAI_API_KEY), AGENT_WEBHOOK_SECRET, vars.AGENT_ORIGIN"
+	{ [ "$PROPOSER" != true ] && [ "$INVESTIGATOR" != true ]; } || todo "secrets と variables を置く: CLAUDE_CODE_OAUTH_TOKEN (または ANTHROPIC_API_KEY / OPENAI_API_KEY), AGENT_WEBHOOK_SECRET, vars.AGENT_ORIGIN"
 	[ -z "$RELEASE_DEMO" ] || todo "secrets と variables を置く: CLAUDE_CODE_OAUTH_TOKEN (または ANTHROPIC_API_KEY / OPENAI_API_KEY), AGENT_WEBHOOK_SECRET, RELEASE_DEMO_S3_ACCESS_KEY_ID, RELEASE_DEMO_S3_SECRET_ACCESS_KEY, vars.AGENT_ORIGIN (ログインが要る画面なら RELEASE_DEMO_LOGIN_USERNAME / RELEASE_DEMO_LOGIN_PASSWORD)"
 fi
 

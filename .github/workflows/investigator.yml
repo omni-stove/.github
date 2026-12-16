@@ -1,0 +1,146 @@
+name: Investigator
+
+# コーディングエージェントがリポジトリのコードを読んで質問に答え、答えを agent の webhook に返す reusable workflow。
+# agent がチャットの質問を受けて GitHub API で caller を dispatch し、受け取った答えを質問のスレッドに投稿する。
+# 答えの形は schemas/investigator-result.schema.json、webhook の本文は schemas/investigator-webhook.schema.json。
+#
+#   on:
+#     workflow_dispatch:
+#       inputs:
+#         question: { type: string, required: true }
+#         investigation-id: { type: string, required: true }
+#   jobs:
+#     investigate:
+#       uses: omni-stove/.github/.github/workflows/investigator.yml@main
+#       permissions:
+#         contents: read
+#       with:
+#         question: ${{ inputs.question }}
+#         investigation-id: ${{ inputs.investigation-id }}
+#         webhook-url: ${{ vars.AGENT_ORIGIN }}/webhooks/investigations
+#       secrets: inherit
+#
+# 質問は dispatch の入力として Actions のログに残るので、顧客の名前や連絡先を入れない。
+#
+# エージェントに渡すツールと読める範囲を絞る理由は proposer.yml のヘッダーと同じ。
+#
+# 質問どうしは互いを待つ理由が無いので、proposer と違って concurrency を置かず並べて走らせる。
+
+on:
+  workflow_call:
+    inputs:
+      question:
+        description: 質問
+        type: string
+        required: true
+      investigation-id:
+        description: 質問の id。webhook の investigation_id にそのまま返す
+        type: string
+        required: true
+      webhook-url:
+        description: 結果を POST する agent の webhook
+        type: string
+        required: true
+      design-decisions-path:
+        description: 設計で採らなかった案を書いたファイルの repo からの相対パス
+        type: string
+        default: "docs/design-decisions.md"
+      provider:
+        description: 実行する provider (claude | codex)
+        type: string
+        default: "claude"
+      tier:
+        description: モデルの tier (max | high | medium | low)
+        type: string
+        default: "high"
+      model:
+        description: モデルを直接指定する (空なら tier から解決する)
+        type: string
+        default: ""
+      effort:
+        description: 推論 effort (low | medium | high | xhigh | max)。空なら provider の既定値
+        type: string
+        default: ""
+      allowed-bots:
+        description: bot が dispatch しても起動する bot 名 (カンマ区切り)。agent は App で dispatch するので、その bot を含める
+        type: string
+        default: "*"
+      timeout-minutes:
+        description: エージェントを含むジョブのタイムアウト (分)
+        type: number
+        default: 15
+    secrets:
+      CLAUDE_CODE_OAUTH_TOKEN:
+        required: false
+      ANTHROPIC_API_KEY:
+        required: false
+      OPENAI_API_KEY:
+        required: false
+      AGENT_WEBHOOK_SECRET:
+        required: false
+
+jobs:
+  investigate:
+    name: Investigate
+    runs-on: ubuntu-latest
+    timeout-minutes: ${{ inputs.timeout-minutes }}
+    permissions:
+      contents: read
+    outputs:
+      outcome: ${{ steps.agent.outcome }}
+      structured: ${{ steps.agent.outputs.structured-output }}
+      usage: ${{ steps.agent.outputs.usage }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Collect inputs
+        id: context
+        uses: omni-stove/.github/actions/investigator-context@main
+        with:
+          question: ${{ inputs.question }}
+          design-decisions-path: ${{ inputs.design-decisions-path }}
+
+      # 失敗しても結果を返す job が status: failed を送れるよう、ここでは止めない。
+      - name: Run investigator
+        id: agent
+        continue-on-error: true
+        uses: omni-stove/.github/actions/agent-run@main
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+        with:
+          github-token: ${{ github.token }}
+          provider: ${{ inputs.provider }}
+          tier: ${{ inputs.tier }}
+          model: ${{ inputs.model }}
+          effort: ${{ inputs.effort }}
+          allowed-bots: ${{ inputs.allowed-bots }}
+          allowed-tools: "Read,Glob,Grep"
+          disallowed-tools: "Bash,Edit,Write,NotebookEdit,WebFetch,WebSearch,Task,Agent,TodoWrite,Skill"
+          permission-profile: read-only
+          settings: ${{ steps.context.outputs.settings }}
+          system-prompt: "Always output in Japanese."
+          json-schema: ${{ steps.context.outputs.schema }}
+          prompt: ${{ steps.context.outputs.prompt }}
+
+  report:
+    name: Report
+    needs: investigate
+    if: ${{ !cancelled() && needs.investigate.result != 'skipped' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - uses: omni-stove/.github/actions/investigator-report@main
+        env:
+          AGENT_WEBHOOK_SECRET: ${{ secrets.AGENT_WEBHOOK_SECRET }}
+        with:
+          agent-outcome: ${{ needs.investigate.outputs.outcome || 'failure' }}
+          structured: ${{ needs.investigate.outputs.structured }}
+          investigation-id: ${{ inputs.investigation-id }}
+          webhook-url: ${{ inputs.webhook-url }}
+          usage: ${{ needs.investigate.outputs.usage }}

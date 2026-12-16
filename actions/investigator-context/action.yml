@@ -1,0 +1,41 @@
+name: Investigator Context
+description: |
+  investigator のエージェントに渡すプロンプト (質問を末尾に入れたもの) と出力の JSON Schema を返す。
+  あわせて、エージェントに checkout の外を読ませない Claude Code の settings を返す (actions/planner-context/read-deny.sh)。
+  ロジックとテストは collect.sh / collect.bats を参照。
+
+inputs:
+  question:
+    description: 質問
+    required: true
+  design-decisions-path:
+    description: 設計で採らなかった案を書いたファイルの repo からの相対パス。checkout にあれば先に読ませる
+    required: false
+    default: "docs/design-decisions.md"
+
+outputs:
+  prompt:
+    description: エージェントへの指示
+    value: ${{ steps.collect.outputs.prompt }}
+  schema:
+    description: 出力の JSON Schema (schemas/investigator-result.schema.json から "$schema" と "$id" を外したもの)
+    value: ${{ steps.collect.outputs.schema }}
+  settings:
+    description: checkout の外の読み取りを塞ぐ Claude Code の settings (permissions.deny、1 行の JSON)
+    value: ${{ steps.deny.outputs.settings }}
+
+runs:
+  using: composite
+  steps:
+    - name: Collect investigator inputs
+      id: collect
+      shell: bash
+      env:
+        QUESTION: ${{ inputs.question }}
+        DESIGN_DECISIONS_PATH: ${{ inputs.design-decisions-path }}
+      run: bash "$GITHUB_ACTION_PATH/collect.sh"
+
+    - name: Deny reads outside the workspace
+      id: deny
+      shell: bash
+      run: bash "$GITHUB_ACTION_PATH/../planner-context/read-deny.sh"

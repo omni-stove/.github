@@ -118,13 +118,13 @@ Organization の Settings → Secrets and variables → Actions → New organiza
 | `AGENT_GH_APP_ID` / `AGENT_GH_APP_PRIVATE_KEY` | agent App の App ID / PEM。無いと自動修正・自動マージ・Unblock・Planner の起票は動かない |
 | `CLOUDFLARE_API_TOKEN` | Cloudflare Worker のデプロイ |
 | `AGENT_API_TOKEN` | Planner が agent の API を読むときの Bearer token (`agent-api-url` を渡すとき) |
-| `AGENT_WEBHOOK_SECRET` | Planner・Proposer・Release Demo が webhook に送る本文の HMAC-SHA256 の鍵 (Planner は `webhook-url` を渡すとき) |
+| `AGENT_WEBHOOK_SECRET` | Planner・Proposer・Investigator・Release Demo が webhook に送る本文の HMAC-SHA256 の鍵 (Planner は `webhook-url` を渡すとき) |
 | `RELEASE_DEMO_S3_ACCESS_KEY_ID` / `RELEASE_DEMO_S3_SECRET_ACCESS_KEY` | Release Demo の動画の置き場 (R2 / S3) に書き込む認証情報 |
 | `RELEASE_DEMO_LOGIN_USERNAME` / `RELEASE_DEMO_LOGIN_PASSWORD` | Release Demo が撮影する画面へのログイン (`.github/release-demo.yml` の surface の `login` と使う)。要らなければ置かない |
 | `RELEASE_DEMO_STORAGE_STATE` | ログインの代わりに使う Playwright の storageState の JSON (任意) |
 
-Proposer と Release Demo は variable `AGENT_ORIGIN` (agent のオリジン) も使う。caller が
-`${{ vars.AGENT_ORIGIN }}/webhooks/proposals` / `${{ vars.AGENT_ORIGIN }}/webhooks/release-demos` に結果を返す。
+Proposer・Investigator・Release Demo は variable `AGENT_ORIGIN` (agent のオリジン) も使う。caller が
+`${{ vars.AGENT_ORIGIN }}/webhooks/` の `proposals` / `investigations` / `release-demos` に結果を返す。
 
 ### ラベルと必須チェック
 
@@ -168,6 +168,10 @@ Lint / Test / Review の個別ジョブは登録しない (スキップ時に pe
   `docs/design-decisions.md` (non-goals)・過去の `proposal` Issue を読んで改善提案を 0〜3 件作り、agent の webhook に返す
   (本文は `schemas/proposer-webhook.schema.json`)。Issue は agent が立てる。repo ごとの提案の方針は `.github/proposer.md` に書く
   (workflow ファイルと違い、agent の worker が普通の PR で直せる)。agent のトークンに **Actions: Read and write** が要る。
+- **Investigator** (`--investigator` で入る): agent が GitHub API で `investigator.yml` に `question` と `investigation-id` を
+  渡して dispatch すると、エージェントがコードと `docs/design-decisions.md` を読んで答え、根拠のファイルと行を付けて agent の
+  webhook に返す (本文は `schemas/investigator-webhook.schema.json`)。質問は Actions のログに残る。agent のトークンに
+  **Actions: Read and write** が要る。
 - **Release Demo** (`--release-demo=<型>` で入る): リリースごとに、利用者向けの変更をまとめた短い動画の下書きを作り、
   agent の webhook に返す (本文は `schemas/release-demo-webhook.schema.json`)。型はリリースのやり方で、caller の `on:` が変わる。
 
