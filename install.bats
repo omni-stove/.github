@@ -736,6 +736,31 @@ YAML
   [[ "$output" != *"todo	gh variable set AGENT_ORIGIN"* ]]
 }
 
+@test "--investigator writes investigator.yml taking the question and its id, and updates it without the option" {
+  run bash "$SCRIPT"
+  [ ! -e .github/workflows/investigator.yml ]
+  run bash "$SCRIPT" --investigator --ref v1
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"created	.github/workflows/investigator.yml"* ]]
+  [[ "$output" == *"todo	gh secret set AGENT_WEBHOOK_SECRET"* ]]
+  [[ "$output" == *"todo	gh variable set AGENT_ORIGIN"* ]]
+  f=.github/workflows/investigator.yml
+  grep -qx "    uses: omni-stove/.github/.github/workflows/investigator.yml@v1" "$f"
+  for input in question investigation-id; do
+    grep -qx "      ${input}:" "$f"
+    grep -qxF "      ${input}: \${{ inputs.${input} }}" "$f"
+  done
+  grep -qxF '      webhook-url: ${{ vars.AGENT_ORIGIN }}/webhooks/investigations' "$f"
+  grep -qx "    secrets: inherit" "$f"
+  echo '      timeout-minutes: 10' > extra
+  sed -i.bak '/^      provider: /r extra' "$f"
+  run bash "$SCRIPT" --ref v2 --provider codex
+  [ "$status" -eq 0 ]
+  grep -qx "    uses: omni-stove/.github/.github/workflows/investigator.yml@v2" "$f"
+  grep -qx '      provider: "codex"' "$f"
+  grep -qx '      timeout-minutes: 10' "$f"
+}
+
 @test "--release-demo=release writes the caller dispatched by the agent, the config template, the label and the secrets todos" {
   run bash "$SCRIPT" --release-demo=release --ref v1
   [ "$status" -eq 0 ]

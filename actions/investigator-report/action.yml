@@ -1,0 +1,44 @@
+name: Investigator Report
+description: |
+  investigator の答えを検証し、agent の webhook に schemas/investigator-webhook.schema.json の形で署名付きで POST する。
+  エージェントが失敗しても status: failed で返す。
+  ロジックとテストは report.sh / report.bats を参照。
+
+  署名の鍵は with ではなく env AGENT_WEBHOOK_SECRET で受ける (composite action は secrets を直接参照できないため)。
+
+inputs:
+  agent-outcome:
+    description: エージェントの step の outcome
+    required: true
+  structured:
+    description: エージェントの構造化出力
+    required: false
+    default: ""
+  investigation-id:
+    description: 質問の id
+    required: true
+  webhook-url:
+    description: agent の webhook
+    required: true
+  usage:
+    description: エージェントの usage (actions/agent-run の出力)。空なら null として扱う
+    required: false
+    default: ""
+
+runs:
+  using: composite
+  steps:
+    - name: Report investigator result
+      shell: bash
+      env:
+        AGENT_OUTCOME: ${{ inputs.agent-outcome }}
+        STRUCTURED: ${{ inputs.structured }}
+        INVESTIGATION_ID: ${{ inputs.investigation-id }}
+        WEBHOOK_URL: ${{ inputs.webhook-url }}
+        USAGE: ${{ inputs.usage }}
+        # checkout の既定の ref と同じ commit。エージェントの job の出力にしないのは、その job が途中で落ちても送るため。
+        COMMIT: ${{ github.sha }}
+        RUN_ID: ${{ github.run_id }}
+        RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        GH_REPO: ${{ github.repository }}
+      run: bash "$GITHUB_ACTION_PATH/report.sh"
