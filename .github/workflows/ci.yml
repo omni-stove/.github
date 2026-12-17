@@ -9,7 +9,9 @@ name: CI
 #   自前のジョブ   lint / test / build。reusable workflow はジョブを入力として受け取れないため呼び出し側に書く。
 #                  エージェントは依存を持たないので、ツールチェーンが要る仕上げ (lockfile・生成物の作り直しと整形)
 #                  は依存を入れたジョブが行う。lint / test のどのジョブも依存を入れた直後に同じ仕上げを掛けて
-#                  actions/regen-diff を呼び、それから検査する
+#                  actions/regen-diff を呼び、それから検査する。
+#                  runner に mise は入れないので、コマンドは mise を通さずに書く (mise run lint ではなく、
+#                  その task の run の中身にあたる pnpm lint など)
 #   ci-gate.yml    全ジョブの結果を単一の必須チェック "CI Gate" に集約し、approve / request-changes と自動修正を行う。
 #                  仕上げの差分は全ジョブが終わってから PR に積む
 #

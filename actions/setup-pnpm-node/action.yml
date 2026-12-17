@@ -1,5 +1,5 @@
 name: Setup pnpm & Node.js
-description: Install pnpm, Node.js, and dependencies with caching
+description: Install pnpm, Node.js, and dependencies with caching. mise is not installed, so the steps after it must not call mise
 
 inputs:
   node-version:

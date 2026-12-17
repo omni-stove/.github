@@ -285,6 +285,8 @@ ci.yml のヘッダー)。repo のジョブは needs: precheck と if: needs.pre
 hotfix-revert-approve.yml を並べる。concurrency で同じ PR の古い run を止める。permissions は job ごとに最小。
 参照は @${REF} で揃える。secrets は inherit で渡す。
 コマンドは上の script / task にあるものだけを使い、無いものは作らず利用者に返す。
+CI では mise を呼ばない (runner に mise は入れない)。task を使うときは mise run <task> ではなく、その task の run の
+中身を mise 無しで動くコマンドとして書く。
 Issue Worker / deploy は、この repo にその前提 (ラベル運用、wrangler 等) が見えるときだけ入れる。
 Issue を blocked by で待ち合わせて Issue Worker に回しているなら install.sh --unblock で unblock.yml も入れる (agent App が要る)。
 自動マージは ci-gate.yml の run-merge: true (install.sh --auto-merge) で入れ、agent App と skip-automerge の
